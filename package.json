@@ -1,0 +1,32 @@
+{
+  "name": "@soleone/agent-host",
+  "version": "0.1.0",
+  "description": "Run Claude Code or Pi inside a local app's Node server, limited to the tools the app gives it.",
+  "license": "MIT",
+  "author": "Soleone",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/host.d.ts",
+      "default": "./src/host.js"
+    },
+    "./client": {
+      "types": "./src/client.d.ts",
+      "default": "./src/client.js"
+    }
+  },
+  "files": [
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test"
+  }
+}

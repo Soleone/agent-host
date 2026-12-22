@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict';
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { after, test } from 'node:test';
+import { applyRecord, emptyAgent } from '../src/client.js';
+import { agentHost } from '../src/host.js';
+import { windowsCommand } from '../src/launch.js';
+
+// Stands in for Claude Code: calls the app's search tool with the prompt and replies with what it returned.
+const bin = mkdtempSync(join(tmpdir(), 'agent-host-bin-'));
+writeFileSync(join(bin, 'claude'), `#!/usr/bin/env node
+const say = record => console.log(JSON.stringify(record));
+const event = value => say({ type: 'stream_event', event: value });
+const block = (index, content, start) => {
+  event({ type: 'content_block_start', index, content_block: start });
+  say({ type: 'assistant', message: { content: [content] } });
+  event({ type: 'content_block_stop', index });
+};
+const session = process.argv[process.argv.findIndex(arg => arg === '--resume' || arg === '--session-id')];
+async function call(method, params) {
+  const response = await fetch(process.env.AGENT_HOST_TOOLS, { method: 'POST',
+    headers: { Authorization: 'Bearer ' + process.env.AGENT_HOST_TOKEN }, body: JSON.stringify({ id: 1, method, params }) });
+  return (await response.json()).result;
+}
+require('node:readline').createInterface({ input: process.stdin }).on('line', async line => {
+  const { type, message } = JSON.parse(line);
+  if (type === 'control_request') return say({ type: 'result', is_error: true, result: 'interrupted' });
+  say({ type: 'system', subtype: 'init', model: 'fake' });
+  say({ type: 'user', message });
+  if (message.content === 'crash') { console.error('out of memory'); process.exit(3); }
+  if (message.content === 'wait') return;
+  const { tools } = await call('tools/list');
+  event({ type: 'message_start' });
+  const use = { type: 'tool_use', id: 't1', name: 'mcp__app__' + tools[0].name, input: { query: message.content } };
+  block(0, use, use);
+  event({ type: 'message_stop' });
+  const result = await call('tools/call', { name: tools[0].name, arguments: use.input });
+  say({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: result.content, is_error: result.isError }] } });
+  event({ type: 'message_start' });
+  event({ type: 'content_block_start', index: 0, content_block: { type: 'text' } });
+  event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: session } });
+  say({ type: 'assistant', message: { content: [{ type: 'text', text: session + ' ' + result.content[0].text }] } });
+  event({ type: 'message_stop' });
+  say({ type: 'result', is_error: false });
+});
+`);
+chmodSync(join(bin, 'claude'), 0o755);
+process.env.PATH = bin + delimiter + process.env.PATH;
+
+const search = { name: 'search', description: 'Search', inputSchema: { type: 'object' }, run({ query }) {
+  if (query === 'fail') throw new Error('No such pack');
+  return `found ${query}`;
+} };
+
+async function open(folder = mkdtempSync(join(tmpdir(), 'agent-host-'))) {
+  const agent = agentHost({ folder, instructions: 'Help.', tools: [search] });
+  const server = createServer((req, res) => agent.handle('/api/agent/', req, res));
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${server.address().port}/api/agent/`;
+  const watching = new AbortController();
+  const close = () => { agent.stop(); watching.abort(); server.close(); server.closeAllConnections(); };
+  after(close);
+  let state = emptyAgent;
+  let changed = () => {};
+  const events = await fetch(`${base}events`, { signal: watching.signal });
+  void (async () => {
+    let text = '';
+    for await (const chunk of events.body.pipeThrough(new TextDecoderStream())) {
+      text += chunk;
+      const parts = text.split('\n\n');
+      text = parts.pop();
+      for (const part of parts) state = applyRecord(state, JSON.parse(part.slice(6)));
+      changed();
+    }
+  })().catch(() => {});
+  const until = async check => {
+    while (!check(state)) await new Promise(done => { changed = done; });
+    return state;
+  };
+  const post = async (action, body = {}) => {
+    const response = await fetch(base + action, { method: 'POST', body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  };
+  return { folder, base, post, until, close };
+}
+
+const replied = count => state => !state.busy && state.messages.filter(message => message.role === 'assistant').length === count;
+const lastText = state => state.messages.at(-1).content[0].text;
+
+test('a reply uses the app\'s tools and names them as the app does', async () => {
+  const { post, until } = await open();
+  await post('prompt', { message: 'stone wall' });
+  const state = await until(replied(2));
+  assert.deepEqual(state.messages.map(message => message.role), ['user', 'assistant', 'toolResult', 'assistant']);
+  assert.deepEqual(state.messages[1].content, [{ type: 'toolCall', id: 't1', name: 'search', arguments: { query: 'stone wall' } }]);
+  assert.equal(lastText(state), '--session-id found stone wall');
+  assert.equal(state.chats[0].title, 'stone wall');
+  assert.equal(state.model.name, 'fake');
+});
+
+test('a tool that throws tells the agent why', async () => {
+  const { post, until } = await open();
+  await post('prompt', { message: 'fail' });
+  const { messages } = await until(replied(2));
+  assert.deepEqual(messages[2], { role: 'toolResult', toolCallId: 't1', content: [{ type: 'text', text: 'No such pack' }], isError: true });
+});
+
+test('a chat survives a restart and resumes the agent\'s session', async () => {
+  const first = await open();
+  await first.post('prompt', { message: 'one' });
+  await first.until(replied(2));
+  first.close();
+  const second = await open(first.folder);
+  await second.until(replied(2));
+  await second.post('prompt', { message: 'two' });
+  assert.equal(lastText(await second.until(replied(4))), '--resume found two');
+});
+
+test('stopping a reply is not an error', async () => {
+  const { post, until } = await open();
+  await post('prompt', { message: 'wait' });
+  await until(state => state.busy && state.messages.length === 1);
+  await post('abort');
+  assert.equal((await until(state => !state.busy)).error, undefined);
+});
+
+test('a new chat stops the running one, and either can be opened again', async () => {
+  const { post, until } = await open();
+  await post('prompt', { message: 'wait' });
+  const { current } = await until(state => state.busy && state.messages.length === 1);
+  await post('new');
+  await until(state => !state.busy && state.current === undefined && !state.messages.length);
+  await post('open', { id: current });
+  assert.equal((await until(state => state.messages.length === 1)).busy, false);
+  assert.equal((await post('open', { id: 'gone' })).status, 400);
+});
+
+test('an agent that dies says why, and the next message starts it again', async () => {
+  const { post, until } = await open();
+  await post('prompt', { message: 'crash' });
+  assert.equal((await until(state => state.error)).error, 'out of memory');
+  await post('prompt', { message: 'again' });
+  assert.equal((await until(replied(2))).error, undefined);
+});
+
+test('another agent starts a new chat; another model keeps it', async () => {
+  const { post, until } = await open();
+  await post('prompt', { message: 'one' });
+  const { current } = await until(replied(2));
+  await post('settings', { agent: 'claude', model: 'opus' });
+  assert.equal((await until(state => state.settings.model === 'opus')).current, current);
+  await post('settings', { agent: 'pi' });
+  assert.equal((await until(state => state.settings.agent === 'pi')).current, undefined);
+  assert.equal((await post('settings', { agent: 'toString' })).status, 400);
+});
+
+test('only the running agent can call the tools', async () => {
+  const { base, post, until } = await open();
+  assert.equal((await fetch(`${base}tools`, { method: 'POST', body: '{}' })).status, 401);
+  await post('prompt', { message: 'one' });
+  await until(replied(2));
+  assert.equal((await fetch(`${base}tools`, { method: 'POST', body: '{}', headers: { Authorization: 'Bearer wrong' } })).status, 401);
+});
+
+test('a Windows .cmd runs its script with Node directly', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'agent-host-cmd-'));
+  // pnpm's shim, then npm's.
+  writeFileSync(join(folder, 'pi.cmd'), '@node  "%~dp0\\cli.js" %*');
+  writeFileSync(join(folder, 'other.cmd'), '"%_prog%"  "%dp0%\\other.js" %*');
+  assert.deepEqual(windowsCommand('pi', folder), [process.execPath, join(folder, 'cli.js')]);
+  assert.deepEqual(windowsCommand('other', folder), [process.execPath, join(folder, 'other.js')]);
+  assert.deepEqual(windowsCommand('missing', folder), ['missing']);
+});

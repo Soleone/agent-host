@@ -1,0 +1,49 @@
+# @soleone/agent-host
+
+Run Claude Code or Pi inside a local app's Node server, limited to the tools the app gives it.
+
+The agent starts with its built-in tools off, so it has no shell and can't read or write files. It only sees the app's own tools, which run in the app's server, so the app decides what each one may do. Both agents use the sign-in their CLI already has.
+
+## Server
+
+```js
+import { agentHost } from '@soleone/agent-host';
+
+const agent = agentHost({
+  folder: '/path/for/chats',
+  instructions: 'You help the user find assets.', // the whole system prompt
+  tools: [{
+    name: 'search_assets',
+    description: 'Search the library.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+    run: async ({ query }, { signal }) => search(query, signal), // text, or data sent as JSON
+  }],
+});
+
+// In the app's request handler, after its own checks (Host header, JSON content type):
+if (path.startsWith('/api/agent/')) return agent.handle('/api/agent/', req, res);
+
+// When the app shuts down:
+agent.stop();
+```
+
+The server must listen on `127.0.0.1`. The agent calls the tools at `/api/agent/tools` with a token made for each start of the agent; everything else under the path is for the page and relies on the app's own checks.
+
+## Page
+
+```js
+import { agentClient } from '@soleone/agent-host/client';
+
+const agent = agentClient('/api/agent/');
+const stop = agent.watch(state => render(state)); // messages, busy, error, chats, settings
+await agent.prompt('Find me a stone wall', []);
+```
+
+`messages` are Pi's, whichever agent replies. Drawing them is up to the app, for example with the `@soleone/agent` component.
+
+## Good to know
+
+- One agent runs at a time. Opening another chat stops a reply that is still going.
+- A chat stays with the agent it started with; picking the other one starts a new chat.
+- Chats survive a restart of the app. A reply that was cut off doesn't continue by itself.
+- On Windows, the CLIs' `.cmd` files are skipped and their script runs with the app's own Node.
