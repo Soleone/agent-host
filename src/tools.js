@@ -2,7 +2,7 @@
 // pi-extension.js sends the same two requests for Pi.
 
 /** Answers one MCP request with the app's tools. `req` must already be authorized. */
-export async function serveTools(tools, req, res) {
+export async function serveTools(tools, notify, req, res) {
   // The tools have nothing to push, so there is no stream to open.
   if (req.method !== 'POST') return res.writeHead(405).end();
   const chunks = [];
@@ -12,13 +12,13 @@ export async function serveTools(tools, req, res) {
   if (id === undefined) return res.writeHead(202).end();
   const stop = new AbortController();
   res.once('close', () => stop.abort());
-  const answer = await respond(tools, method, params, stop.signal);
+  const answer = await respond(tools, method, params, { signal: stop.signal, notify });
   if (res.destroyed) return;
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ jsonrpc: '2.0', id, ...answer }));
 }
 
-async function respond(tools, method, params, signal) {
+async function respond(tools, method, params, options) {
   if (method === 'initialize') {
     return { result: { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'app', version: '1' } } };
   }
@@ -30,7 +30,7 @@ async function respond(tools, method, params, signal) {
     const tool = tools.find(({ name }) => name === params.name);
     if (!tool) return { error: { code: -32602, message: `Unknown tool ${params.name}` } };
     try {
-      const output = await tool.run(params.arguments ?? {}, { signal });
+      const output = await tool.run(params.arguments ?? {}, options);
       return { result: { content: [{ type: 'text', text: typeof output === 'string' ? output : JSON.stringify(output) }] } };
     } catch (error) {
       // The agent reads why and can try again.

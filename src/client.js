@@ -59,13 +59,17 @@ export function agentClient(base) {
     return result;
   }
   return {
-    /** Follows the current chat until the returned function is called. */
-    watch(onState) {
+    /** Follows the current chat, and what the app's tools send, until the returned function is called. */
+    watch(onState, onEvent) {
       let state = emptyAgent;
       const events = new EventSource(`${base}events`);
       // The server sends everything again after a reconnect.
       events.onopen = () => { state = applyRecord(state, { type: 'reset' }); };
-      events.onmessage = event => onState(state = applyRecord(state, JSON.parse(event.data)));
+      events.onmessage = ({ data }) => {
+        const record = JSON.parse(data);
+        if (record.type === 'app') onEvent?.(record.event);
+        else onState(state = applyRecord(state, record));
+      };
       return () => events.close();
     },
     prompt: (message, images) => call('POST', 'prompt', { message, images }),

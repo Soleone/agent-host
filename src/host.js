@@ -58,6 +58,9 @@ export function agentHost({ folder, instructions, tools }) {
     broadcast(record);
   }
 
+  /** Tells the open pages what a tool did. Not part of the chat, so opening it again doesn't repeat it. */
+  const notify = event => broadcast({ type: 'app', event });
+
   const chatOf = id => chats.find(chat => chat.id === id);
   const listing = () => ({ type: 'chats', chats, current, settings: chatOf(current)?.settings ?? settings });
 
@@ -183,7 +186,7 @@ export function agentHost({ folder, instructions, tools }) {
       const action = req.url.slice(base.length).split('?')[0];
       if (action === 'tools') {
         if (!session || req.headers.authorization !== `Bearer ${session.token}`) return res.writeHead(401).end();
-        return serveTools(tools, req, res);
+        return serveTools(tools, notify, req, res);
       }
       if (`${req.method} ${action}` === 'GET events') return listen(res);
       const run = actions[`${req.method} ${action}`];

@@ -16,7 +16,7 @@ const agent = agentHost({
     name: 'search_assets',
     description: 'Search the library.',
     inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
-    run: async ({ query }, { signal }) => search(query, signal), // text, or data sent as JSON
+    run: async ({ query }, { signal, notify }) => search(query, signal), // text, or data sent as JSON
   }],
 });
 
@@ -38,6 +38,8 @@ const agent = agentClient('/api/agent/');
 const stop = agent.watch(state => render(state)); // messages, busy, error, chats, settings
 await agent.prompt('Find me a stone wall', []);
 ```
+
+When a tool changes something the page shows, it can call `notify(event)`. Every open page gets the event once, as the second callback of `watch(onState, onEvent)`. Opening the chat again doesn't repeat it.
 
 `messages` are Pi's, whichever agent replies. Drawing them is up to the app, for example with the `@soleone/agent` component.
 

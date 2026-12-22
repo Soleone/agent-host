@@ -51,7 +51,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
 chmodSync(join(bin, 'claude'), 0o755);
 process.env.PATH = bin + delimiter + process.env.PATH;
 
-const search = { name: 'search', description: 'Search', inputSchema: { type: 'object' }, run({ query }) {
+const search = { name: 'search', description: 'Search', inputSchema: { type: 'object' }, run({ query }, { notify }) {
+  notify({ searched: query });
   if (query === 'fail') throw new Error('No such pack');
   return `found ${query}`;
 } };
@@ -65,6 +66,7 @@ async function open(folder = mkdtempSync(join(tmpdir(), 'agent-host-'))) {
   const close = () => { agent.stop(); watching.abort(); server.close(); server.closeAllConnections(); };
   after(close);
   let state = emptyAgent;
+  const notices = [];
   let changed = () => {};
   const events = await fetch(`${base}events`, { signal: watching.signal });
   void (async () => {
@@ -73,7 +75,11 @@ async function open(folder = mkdtempSync(join(tmpdir(), 'agent-host-'))) {
       text += chunk;
       const parts = text.split('\n\n');
       text = parts.pop();
-      for (const part of parts) state = applyRecord(state, JSON.parse(part.slice(6)));
+      for (const part of parts) {
+        const record = JSON.parse(part.slice(6));
+        if (record.type === 'app') notices.push(record.event);
+        else state = applyRecord(state, record);
+      }
       changed();
     }
   })().catch(() => {});
@@ -85,7 +91,7 @@ async function open(folder = mkdtempSync(join(tmpdir(), 'agent-host-'))) {
     const response = await fetch(base + action, { method: 'POST', body: JSON.stringify(body) });
     return { status: response.status, body: await response.json() };
   };
-  return { folder, base, post, until, close };
+  return { folder, base, notices, post, until, close };
 }
 
 const replied = count => state => !state.busy && state.messages.filter(message => message.role === 'assistant').length === count;
@@ -113,9 +119,11 @@ test('a chat survives a restart and resumes the agent\'s session', async () => {
   const first = await open();
   await first.post('prompt', { message: 'one' });
   await first.until(replied(2));
+  assert.deepEqual(first.notices, [{ searched: 'one' }]);
   first.close();
   const second = await open(first.folder);
   await second.until(replied(2));
+  assert.deepEqual(second.notices, [], 'what a tool told the pages is not repeated');
   await second.post('prompt', { message: 'two' });
   assert.equal(lastText(await second.until(replied(4))), '--resume found two');
 });

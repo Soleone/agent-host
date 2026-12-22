@@ -40,7 +40,8 @@ export const emptyAgent: AgentState;
 export function applyRecord(state: AgentState, record: { type: string }): AgentState;
 
 export function agentClient(base: string): {
-  watch(onState: (state: AgentState) => void): () => void;
+  /** `onEvent` gets what the app's tools send with `notify`. */
+  watch(onState: (state: AgentState) => void, onEvent?: (event: any) => void): () => void;
   prompt(message: string, images: { data: string; mimeType: string }[]): Promise<unknown>;
   abort(): Promise<unknown>;
   open(id: string): Promise<unknown>;
