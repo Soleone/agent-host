@@ -17,7 +17,7 @@ const appServer = JSON.stringify({ mcpServers: { app: {
  */
 export const engines = {
   claude: {
-    label: 'Claude Code',
+    label: 'Claude',
     args: ({ id, resume, instructions, model, effort }) => ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json',
       '--verbose', '--include-partial-messages', '--replay-user-messages', resume ? '--resume' : '--session-id', id,
       '--restricted', '--tools', '', '--disable-slash-commands', '--strict-mcp-config', '--mcp-config', appServer,
