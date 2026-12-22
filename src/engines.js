@@ -35,11 +35,18 @@ export const engines = {
     protocol: () => ({
       // Pi takes a while to start, so the page hears about the run before Pi says so itself.
       command: record => ({ write: [record], emit: record.type === 'prompt' ? [{ type: 'agent_start' }] : [] }),
-      record: record => [record],
+      record: record => pageReads(record) ? [record] : [],
     }),
     models: piModels,
   },
 };
+
+const pageRecords = new Set(['agent_start', 'agent_settled', 'message_start', 'message_update', 'message_end', 'response']);
+
+/** Pi also reports turns, tool runs and its system prompt, which the page has no use for. */
+function pageReads({ type, message }) {
+  return pageRecords.has(type) && (!message || ['user', 'assistant', 'toolResult'].includes(message.role));
+}
 
 /** Claude Code's current models, as it tells a host that starts it. Full ids like claude-opus-4-8 are older ones. */
 async function claudeModels() {

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { after, test } from 'node:test';
 import { applyRecord, emptyAgent } from '../src/client.js';
+import { engines } from '../src/engines.js';
 import { agentHost } from '../src/host.js';
 import { windowsCommand } from '../src/launch.js';
 
@@ -35,9 +36,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
   event({ type: 'message_start' });
   const use = { type: 'tool_use', id: 't1', name: 'mcp__app__' + tools[0].name, input: { query: message.content } };
   block(0, use, use);
-  event({ type: 'message_stop' });
   const result = await call('tools/call', { name: tools[0].name, arguments: use.input });
   say({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: result.content, is_error: result.isError }] } });
+  // Claude Code runs a tool as soon as its call is written, before the message ends.
+  event({ type: 'message_stop' });
   event({ type: 'message_start' });
   event({ type: 'content_block_start', index: 0, content_block: { type: 'text' } });
   event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: session } });
@@ -172,4 +174,10 @@ test('a Windows .cmd runs its script with Node directly', () => {
   assert.deepEqual(windowsCommand('pi', folder), [process.execPath, join(folder, 'cli.js')]);
   assert.deepEqual(windowsCommand('other', folder), [process.execPath, join(folder, 'other.js')]);
   assert.deepEqual(windowsCommand('missing', folder), ['missing']);
+});
+
+test("the page doesn't hear Pi's system prompt", () => {
+  const { record } = engines.pi.protocol();
+  assert.deepEqual(record({ type: 'message_start', message: { role: 'system', content: '' } }), []);
+  assert.equal(record({ type: 'message_start', message: { role: 'user', content: 'hi' } }).length, 1);
 });

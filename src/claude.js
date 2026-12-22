@@ -9,6 +9,8 @@ export function claudeProtocol(effort) {
   /** The reply being streamed, as Pi parts, and the index of the block streaming now. */
   let parts = [];
   let block = 0;
+  /** Results of tools that finished while the reply calling them was still streaming; undefined between replies. */
+  let waiting;
   /** Stop was clicked, so the run ending early isn't an error. */
   let aborted = false;
 
@@ -19,6 +21,7 @@ export function claudeProtocol(effort) {
       case 'message_start':
         parts = [];
         block = 0;
+        waiting = [];
         return [{ type: 'message_start', message: { role: 'assistant', content: [] } }];
       case 'content_block_start': {
         block = contentIndex;
@@ -31,8 +34,11 @@ export function claudeProtocol(effort) {
       case 'content_block_delta':
         if (event.delta.type !== 'text_delta') return [];
         return [update({ type: 'text_delta', contentIndex, delta: event.delta.text })];
-      case 'message_stop':
-        return [{ type: 'message_end', message: { role: 'assistant', content: parts } }];
+      case 'message_stop': {
+        const results = waiting;
+        waiting = undefined;
+        return [{ type: 'message_end', message: { role: 'assistant', content: parts } }, ...results];
+      }
       default:
         return [];
     }
@@ -68,10 +74,16 @@ export function claudeProtocol(effort) {
             parts[block] = piece;
             return piece.type === 'toolCall' ? [update({ type: 'toolcall_end', contentIndex: block, toolCall: piece })] : [];
           });
-        case 'user':
-          return userMessages(record.message.content).flatMap(message => [{ type: 'message_start', message }, { type: 'message_end', message }]);
+        case 'user': {
+          const heard = userMessages(record.message.content).flatMap(message => [{ type: 'message_start', message }, { type: 'message_end', message }]);
+          if (!waiting) return heard;
+          waiting.push(...heard);
+          return [];
+        }
         case 'result': {
           const settled = { type: 'agent_settled' };
+          // A reply that was stopped has no message_stop.
+          waiting = undefined;
           if (!record.is_error || aborted) return [settled];
           const error = record.result ?? record.errors?.join('; ') ?? 'Claude Code failed';
           return [{ type: 'response', command: 'prompt', success: false, error }, settled];
