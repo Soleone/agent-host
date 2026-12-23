@@ -1,4 +1,6 @@
+import type { SpawnOptions } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { AgentChat, AgentSettings } from "./client.js";
 
 export type AppToolOptions = {
   /** Aborts when the agent no longer waits for the answer. */
@@ -16,6 +18,39 @@ export type AppTool = {
   run: (args: any, options: AppToolOptions) => unknown;
 };
 
+/**
+ * The chats behind `agentHost`, for an app that starts the agents its own way and has its own routes. Nothing limits the
+ * agent here: it can do whatever the arguments from `start` let it.
+ */
+export function agentChats(options: {
+  /** Where chats are kept: `chats.json` and `chats/`. */
+  folder: string;
+  /** What a new chat starts with. Left out, the settings of the last `configure`. */
+  settings?: AgentSettings;
+  /** Called each time a chat's agent starts. The agent has a session named `id` to resume once `prompted`. */
+  start(chat: AgentChat & { prompted: boolean }): {
+    /** Claude Code must stream JSON both ways, and Pi must run in RPC mode. */
+    args: string[];
+    /** The effort in `args`, which Claude Code doesn't report back. */
+    effort?: string;
+    options: Pick<SpawnOptions, "cwd" | "env">;
+  };
+}): {
+  prompt(message: string, images?: { data: string; mimeType: string }[]): void;
+  abort(): void;
+  /** The answer to one of the page's `dialogs`. */
+  answer(reply: { id: string } & ({ value: string } | { confirmed: boolean } | { cancelled: true })): void;
+  open(id: string): void;
+  fresh(): void;
+  configure(settings: AgentSettings): void;
+  /** Streams the current chat to a page, as records for the client's `applyRecord`. */
+  listen(res: ServerResponse): void;
+  broadcast(record: { type: string }): void;
+  running(): boolean;
+  stop(): void;
+};
+
+/** Chats with an agent that can only use the app's `tools`. */
 export function agentHost(options: {
   /** Where chats are kept. */
   folder: string;

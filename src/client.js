@@ -1,21 +1,29 @@
 /** What a page knows before the server has answered. */
-export const emptyAgent = { chats: [], current: undefined, settings: { agent: 'claude' }, messages: [], busy: false, error: undefined, model: undefined };
+export const emptyAgent = { chats: [], current: undefined, settings: { agent: 'claude' }, messages: [], busy: false, dialogs: [], error: undefined, model: undefined };
 
-/** The state after one of the server's records: Pi's RPC records, plus `chats`, `reset` and `exit`. */
+/** Pi's questions that need an answer; its notifications and status lines don't. */
+const dialogs = ['select', 'confirm', 'input', 'editor'];
+
+/** The state after one of the server's records: Pi's RPC records, plus `chats`, `reset`, `exit` and `extension_ui_answered`. */
 export function applyRecord(state, record) {
   const { messages } = state;
   switch (record.type) {
     case 'chats':
       return { ...state, chats: record.chats, current: record.current, settings: record.settings };
     case 'reset':
-      return { ...state, messages: [], busy: false, error: undefined, model: undefined };
+      return { ...state, messages: [], busy: false, dialogs: [], error: undefined, model: undefined };
     case 'agent_start':
       return { ...state, busy: true, error: undefined };
     case 'agent_settled':
-      return { ...state, busy: false };
+      // Pi gives up on a question when the run ends.
+      return { ...state, busy: false, dialogs: [] };
+    case 'extension_ui_request':
+      return dialogs.includes(record.method) ? { ...state, dialogs: [...state.dialogs, record] } : state;
+    case 'extension_ui_answered':
+      return { ...state, dialogs: state.dialogs.filter(({ id }) => id !== record.id) };
     case 'exit':
       // Restarting an agent that failed doesn't hide why.
-      return { ...state, busy: false, error: record.error ?? state.error };
+      return { ...state, busy: false, dialogs: [], error: record.error ?? state.error };
     case 'message_start':
       return { ...state, messages: [...messages, record.message] };
     case 'message_end':

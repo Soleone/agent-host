@@ -43,6 +43,24 @@ When a tool changes something the page shows, it can call `notify(event)`. Every
 
 `messages` are Pi's, whichever agent replies. Drawing them is up to the app, for example with the `@soleone/agent` component.
 
+## With the agent's own tools
+
+An app whose agent needs a shell or files uses `agentChats` instead. It keeps and streams the chats the same way, but the app starts the agents with its own arguments and has its own routes. Nothing limits the agent here beyond those arguments.
+
+```js
+import { agentChats } from '@soleone/agent-host';
+
+const chats = agentChats({
+  folder: '/path/for/chats',
+  start: ({ id, prompted, settings }) => ({ args: argumentsFor(id, prompted, settings), options: { cwd } }),
+});
+
+chats.listen(res); // the page reads it with `applyRecord` from the client
+chats.prompt('What failed last night?');
+```
+
+The page gets both agents' tools by Pi's names, like `bash` and `read`. Claude Code's AskUserQuestion arrives as a call to `ask_user`, and questions from Pi's extensions as `dialogs`, which `chats.answer` answers.
+
 ## Good to know
 
 - One agent runs at a time. Opening another chat stops a reply that is still going.

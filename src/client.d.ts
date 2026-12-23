@@ -7,13 +7,24 @@ export type AgentPart =
 /** Pi's messages, reduced to the fields a page reads. */
 export type AgentEntry =
   | { role: "user"; content: string | AgentPart[] }
-  | { role: "assistant"; content: AgentPart[]; stopReason?: string; errorMessage?: string }
+  | {
+      role: "assistant"; content: AgentPart[]; stopReason?: string; errorMessage?: string;
+      /** Only Pi reports these. */
+      provider?: string; model?: string; usage?: { totalTokens: number };
+    }
   | { role: "toolResult"; toolCallId: string; content: AgentPart[]; isError: boolean };
 
 /** Leaving out `model` or `effort` uses the agent's own default. */
 export type AgentSettings = { agent: string; model?: string; effort?: string };
 
 export type AgentChat = { id: string; title: string; lastActive: number; settings: AgentSettings };
+
+/** A question from one of Pi's extensions; Pi waits for the answer, or its timeout. */
+export type AgentDialog =
+  | { id: string; method: "select"; title: string; options: string[] }
+  | { id: string; method: "confirm"; title: string; message?: string }
+  | { id: string; method: "input"; title: string; placeholder?: string }
+  | { id: string; method: "editor"; title: string; prefill?: string };
 
 export type AgentState = {
   chats: AgentChat[];
@@ -22,6 +33,8 @@ export type AgentState = {
   settings: AgentSettings;
   messages: AgentEntry[];
   busy: boolean;
+  /** Unanswered questions from Pi's extensions, oldest first. Only a chat started with extensions has any. */
+  dialogs: AgentDialog[];
   error?: string;
   /** The model the agent says it runs. */
   model?: { name: string; thinking: string };

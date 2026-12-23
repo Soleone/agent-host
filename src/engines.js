@@ -11,9 +11,9 @@ const appServer = JSON.stringify({ mcpServers: { app: {
 } } });
 
 /**
- * The agents a chat can run with. Each starts with its built-in tools, the user's own settings, extensions and
+ * The agents a chat can run with. `args` starts one with its built-in tools, the user's own settings, extensions and
  * instruction files off, so it can only use the app's tools. `protocol` speaks Pi's RPC records for it: what to write
- * for a command, and what the page hears for one of its records.
+ * for a command, and what to write back and what the page hears for one of its records.
  */
 export const engines = {
   claude: {
@@ -35,13 +35,14 @@ export const engines = {
     protocol: () => ({
       // Pi takes a while to start, so the page hears about the run before Pi says so itself.
       command: record => ({ write: [record], emit: record.type === 'prompt' ? [{ type: 'agent_start' }] : [] }),
-      record: record => pageReads(record) ? [record] : [],
+      record: record => ({ write: [], emit: pageReads(record) ? [record] : [] }),
     }),
     models: piModels,
   },
 };
 
-const pageRecords = new Set(['agent_start', 'agent_settled', 'message_start', 'message_update', 'message_end', 'response']);
+const pageRecords = new Set(['agent_start', 'agent_settled', 'message_start', 'message_update', 'message_end', 'response',
+  'extension_ui_request']);
 
 /** Pi also reports turns, tool runs and its system prompt, which the page has no use for. */
 function pageReads({ type, message }) {

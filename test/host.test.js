@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { after, test } from 'node:test';
+import { claudeProtocol } from '../src/claude.js';
 import { applyRecord, emptyAgent } from '../src/client.js';
 import { engines } from '../src/engines.js';
 import { agentHost } from '../src/host.js';
@@ -172,6 +173,8 @@ test('only the running agent can call the tools', async () => {
   await post('prompt', { message: 'one' });
   await until(replied(2));
   assert.equal((await fetch(`${base}tools`, { method: 'POST', body: '{}', headers: { Authorization: 'Bearer wrong' } })).status, 401);
+  await post('new');
+  assert.equal((await fetch(`${base}tools`, { method: 'POST', body: '{}', headers: { Authorization: 'Bearer undefined' } })).status, 401);
 });
 
 test('a Windows .cmd runs its script with Node directly', () => {
@@ -186,6 +189,46 @@ test('a Windows .cmd runs its script with Node directly', () => {
 
 test("the page doesn't hear Pi's system prompt", () => {
   const { record } = engines.pi.protocol();
-  assert.deepEqual(record({ type: 'message_start', message: { role: 'system', content: '' } }), []);
-  assert.equal(record({ type: 'message_start', message: { role: 'user', content: 'hi' } }).length, 1);
+  assert.deepEqual(record({ type: 'message_start', message: { role: 'system', content: '' } }).emit, []);
+  assert.equal(record({ type: 'message_start', message: { role: 'user', content: 'hi' } }).emit.length, 1);
+});
+
+// The records Claude Code 2.1 wrote for an AskUserQuestion under --permission-prompt-tool stdio.
+const ask = { type: 'tool_use', id: 't1', name: 'AskUserQuestion', input: { questions: [
+  { question: 'Build dark mode now, or plan it first?', multiSelect: false,
+    options: [{ label: 'Build now', description: 'Start right away.' }, { label: 'Plan first (Recommended)', description: 'Confirm first.' }] },
+  { question: 'Which colors?', multiSelect: false, options: [{ label: 'All' }] },
+  { question: 'What else?', multiSelect: true, options: [{ label: 'Tests (Recommended)' }, { label: 'Docs' }] },
+] } };
+
+test('a question from Claude Code ends the turn as an ask_user card, without failing', () => {
+  const claude = claudeProtocol();
+  claude.command({ type: 'prompt', message: 'Add dark mode', images: [] });
+  const [call] = claude.record({ type: 'assistant', message: { content: [ask] } }).emit;
+  assert.deepEqual(call.assistantMessageEvent.toolCall, { type: 'toolCall', id: 't1', name: 'ask_user', arguments: {
+    question: 'Build dark mode now, or plan it first? Which colors?',
+    options: [{ label: 'Plan first', description: 'Confirm first.' }, { label: 'Build now', description: 'Start right away.' }],
+    extras: [{ label: 'Tests' }, { label: 'Docs' }],
+  } });
+  const [answer] = claude.record({ type: 'control_request', request_id: 'r1', request: { tool_name: 'AskUserQuestion', input: ask.input } }).write;
+  assert.equal(answer.response.request_id, 'r1');
+  assert.equal(answer.response.response.behavior, 'deny');
+  assert.equal(answer.response.response.interrupt, true);
+  const refused = claude.record({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: 'Rejected' }] } }).emit;
+  assert.equal(refused[1].message.isError, false);
+  const interrupted = { type: 'user', message: { content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }] } };
+  assert.deepEqual(claude.record(interrupted).emit, []);
+  assert.deepEqual(claude.record({ type: 'result', is_error: true }).emit, [{ type: 'agent_settled' }]);
+});
+
+test('another tool Claude Code asks about may run', () => {
+  const input = { command: 'ls' };
+  const [answer] = claudeProtocol().record({ type: 'control_request', request_id: 'r2', request: { tool_name: 'Bash', input } }).write;
+  assert.deepEqual(answer.response.response, { behavior: 'allow', updatedInput: input });
+});
+
+test("an app's own chats give Claude Code's tools Pi's names", () => {
+  const read = { type: 'tool_use', id: 't1', name: 'Read', input: { file_path: 'jobs.jsonl' } };
+  const [call] = claudeProtocol().record({ type: 'assistant', message: { content: [read] } }).emit;
+  assert.deepEqual(call.assistantMessageEvent.toolCall, { type: 'toolCall', id: 't1', name: 'read', arguments: { file_path: 'jobs.jsonl', path: 'jobs.jsonl' } });
 });
