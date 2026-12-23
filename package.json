@@ -27,6 +27,12 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "release": "release-it",
+    "release:dry-run": "npm test && release-it --dry-run"
+  },
+  "devDependencies": {
+    "@release-it/conventional-changelog": "^12.0.2",
+    "release-it": "^21.1.3"
   }
 }

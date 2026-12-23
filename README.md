@@ -49,3 +49,14 @@ When a tool changes something the page shows, it can call `notify(event)`. Every
 - A chat stays with the agent it started with; picking the other one starts a new chat.
 - Chats survive a restart of the app. A reply that was cut off doesn't continue by itself.
 - On Windows, the CLIs' `.cmd` files are skipped and their script runs with the app's own Node.
+
+## Releasing
+
+From a clean `main`, logged in to npm:
+
+```sh
+pnpm release:dry-run  # preview, changes nothing
+pnpm release          # pick the version, then confirm each step
+```
+
+It runs the tests, updates `CHANGELOG.md`, commits, tags, publishes to npm and pushes.
