@@ -1,0 +1,13 @@
+# Changelog
+
+## 0.1.1 (2026-12-23)
+
+### Features
+
+* let tools notify the open pages ([e094247](https://github.com/Soleone/agent-host/commit/e094247537d3e2aefa8c3abf57bb0edcb49019f7))
+* run Claude Code or Pi in an app, limited to the app's tools ([ddb7d8f](https://github.com/Soleone/agent-host/commit/ddb7d8f3e6427032bc4c44f7aea3ec873f9f48c5))
+
+### Bug Fixes
+
+* call Claude Code Claude, which fits a model picker ([bfbc5b5](https://github.com/Soleone/agent-host/commit/bfbc5b5707b361ac1c507ab51752c5e5c7dca834))
+* keep tool results that arrive before the reply calling them ends ([fd38931](https://github.com/Soleone/agent-host/commit/fd38931d498807bfbf943ecce6d7ebd06877dffe))
