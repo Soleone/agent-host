@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.0](https://github.com/Soleone/agent-host/compare/v0.1.1...v0.2.0) (2026-12-23)
+
+### Features
+
+* let an app start the agents its own way ([6ef37c8](https://github.com/Soleone/agent-host/commit/6ef37c8f338c61c71d2dd9f525dcb42f46600a1e))
+
 ## 0.1.1 (2026-12-23)
 
 ### Features
