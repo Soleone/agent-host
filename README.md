@@ -74,7 +74,7 @@ From a clean `main`, logged in to npm:
 
 ```sh
 pnpm release:dry-run  # preview, changes nothing
-pnpm release          # pick the version, then confirm each step
+pnpm release          # pick the version, the rest runs by itself
 ```
 
 It runs the tests, updates `CHANGELOG.md`, commits, tags, publishes to npm and pushes.
