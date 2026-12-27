@@ -23,10 +23,11 @@ export function agentHost({ folder, instructions, tools }) {
   let models;
   const chats = agentChats({
     folder,
-    start({ id, prompted, settings: { agent, model, effort } }) {
+    start({ id, sessionId, prompted, settings: { agent, model, effort } }) {
       token = randomUUID();
+      engines[agent].prepare?.({ workspace, instructions, toolsUrl, token });
       return {
-        args: engines[agent].args({ id, resume: prompted, sessions: join(folder, 'sessions'), instructions, model, effort }),
+        args: engines[agent].args({ id, sessionId, resume: prompted, sessions: join(folder, 'sessions'), workspace, instructions, model, effort }),
         effort,
         options: { cwd: workspace, env: { ...process.env, AGENT_HOST_TOOLS: toolsUrl, AGENT_HOST_TOKEN: token } },
       };

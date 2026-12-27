@@ -27,9 +27,9 @@ export function agentChats(options: {
   folder: string;
   /** What a new chat starts with. Left out, the settings of the last `configure`. */
   settings?: AgentSettings;
-  /** Called each time a chat's agent starts. The agent has a session named `id` to resume once `prompted`. */
-  start(chat: AgentChat & { prompted: boolean }): {
-    /** Claude Code must stream JSON both ways, and Pi must run in RPC mode. */
+  /** Called each time a chat's agent starts. The agent has a session named `sessionId ?? id` to resume once `prompted`. */
+  start(chat: AgentChat & { prompted: boolean; sessionId?: string }): {
+    /** Claude Code and Antigravity must stream JSON both ways, and Pi must run in RPC mode. */
     args: string[];
     /** The effort in `args`, which Claude Code doesn't report back. */
     effort?: string;

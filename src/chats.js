@@ -69,7 +69,11 @@ export function agentChats({ folder, start: startOptions, settings: initial }) {
     session = { child, protocol };
     createInterface({ input: child.stdout }).on('line', line => {
       if (!line.startsWith('{') || session?.child !== child) return;
-      const { write, emit: heard } = protocol.record(JSON.parse(line));
+      const { write, emit: heard, sessionId } = protocol.record(JSON.parse(line));
+      if (sessionId && chatOf(current).sessionId !== sessionId) {
+        chatOf(current).sessionId = sessionId;
+        save();
+      }
       for (const each of write) child.stdin.write(`${JSON.stringify(each)}\n`);
       for (const record of heard) {
         // Only now does the agent have a session to resume; one that failed to start has none.
@@ -95,9 +99,10 @@ export function agentChats({ folder, start: startOptions, settings: initial }) {
   }
 
   function send(record) {
-    const { write, emit: heard } = session.protocol.command(record);
+    const { write, emit: heard, signal } = session.protocol.command(record);
     for (const each of write) session.child.stdin.write(`${JSON.stringify(each)}\n`);
     for (const each of heard) emit(each);
+    if (signal) session.child.kill(signal);
   }
 
   function stop() {

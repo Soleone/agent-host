@@ -1,8 +1,8 @@
 # @soleone/agent-host
 
-Run Claude Code or Pi inside a local app's Node server, limited to the tools the app gives it.
+Run Claude Code, Pi, or Antigravity (`agy`) inside a local app's Node server, limited to the tools the app gives it.
 
-The agent starts with its built-in tools off, so it has no shell and can't read or write files. It only sees the app's own tools, which run in the app's server, so the app decides what each one may do. Both agents use the sign-in their CLI already has.
+The agent starts with its built-in tools off (or denied), so it has no shell and can't read or write files. It only sees the app's own tools, which run in the app's server, so the app decides what each one may do. Each agent uses the sign-in its CLI already has.
 
 ## Server
 

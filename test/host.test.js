@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { after, test } from 'node:test';
+import { agyProtocol } from '../src/agy.js';
 import { claudeProtocol } from '../src/claude.js';
 import { applyRecord, emptyAgent } from '../src/client.js';
 import { engines } from '../src/engines.js';
@@ -50,6 +51,55 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
 });
 `);
 chmodSync(join(bin, 'claude'), 0o755);
+
+// Stands in for Antigravity CLI: lists models, or reads .agents/mcp_config.json and streams a tool call + reply.
+writeFileSync(join(bin, 'agy'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+if (process.argv[2] === 'models') {
+  console.log('Available models:');
+  console.log('  Gemini Neon (High)');
+  console.log('  Gemini Neon (Low)');
+  console.log('  Gemini Neon (Extra)');
+  console.log('  Orchestrator (Neon)');
+  process.exit(0);
+}
+const say = record => console.log(JSON.stringify(record));
+const convIndex = process.argv.indexOf('--conversation');
+const convId = convIndex >= 0 ? process.argv[convIndex + 1] : 'agy-conv-1';
+const config = JSON.parse(fs.readFileSync(path.join(process.cwd(), '.agents/mcp_config.json'), 'utf8'));
+const app = config.mcpServers.app;
+async function call(method, params) {
+  const response = await fetch(app.serverUrl, { method: 'POST', headers: app.headers, body: JSON.stringify({ id: 1, method, params }) });
+  return (await response.json()).result;
+}
+process.on('SIGINT', () => {
+  say({ event: 'result', result: { conversation_id: convId, status: 'INTERRUPTED' } });
+  process.exit(0);
+});
+let initialized = false;
+require('node:readline').createInterface({ input: process.stdin }).on('line', async line => {
+  const { message } = JSON.parse(line);
+  if (!initialized) {
+    initialized = true;
+    say({ event: 'init', conversation_id: convId, init: { cwd: process.cwd(), model: 'Gemini Neon' } });
+  }
+  if (message.content === 'wait') return;
+  const { tools } = await call('tools/list');
+  const args = { query: message.content };
+  say({ event: 'step_update', step_update: { conversation_id: convId, step_index: 1, state: 'ACTIVE', step_type: 'tool', tool_name: 'mcp_app_' + tools[0].name } });
+  const result = await call('tools/call', { name: tools[0].name, arguments: args });
+  const toolInfo = result.isError
+    ? { name: 'mcp_app_' + tools[0].name, parameters: args, error: { message: result.content[0].text } }
+    : { name: 'mcp_app_' + tools[0].name, parameters: args, output: result.content[0].text };
+  say({ event: 'step_update', step_update: { conversation_id: convId, step_index: 1, state: 'DONE', step_type: 'tool', tool_name: 'mcp_app_' + tools[0].name, tool_info: toolInfo } });
+  const tag = convIndex >= 0 ? 'resumed:' + convId : 'new';
+  say({ event: 'step_update', step_update: { conversation_id: convId, step_index: 2, state: 'ACTIVE', step_type: 'agent_response', text_delta: tag + ' ' } });
+  say({ event: 'step_update', step_update: { conversation_id: convId, step_index: 2, state: 'DONE', step_type: 'agent_response', text_delta: result.content[0].text } });
+  say({ event: 'result', result: { conversation_id: convId, status: 'SUCCESS', response: tag + ' ' + result.content[0].text } });
+});
+`);
+chmodSync(join(bin, 'agy'), 0o755);
 process.env.PATH = bin + delimiter + process.env.PATH;
 
 const search = { name: 'search', description: 'Search', inputSchema: { type: 'object' }, run({ query }, { notify }) {
@@ -231,4 +281,34 @@ test("an app's own chats give Claude Code's tools Pi's names", () => {
   const read = { type: 'tool_use', id: 't1', name: 'Read', input: { file_path: 'jobs.jsonl' } };
   const [call] = claudeProtocol().record({ type: 'assistant', message: { content: [read] } }).emit;
   assert.deepEqual(call.assistantMessageEvent.toolCall, { type: 'toolCall', id: 't1', name: 'read', arguments: { file_path: 'jobs.jsonl', path: 'jobs.jsonl' } });
+});
+
+test('Antigravity uses the app tools, writes workspace instructions, and resumes its conversation', async () => {
+  const first = await open();
+  await first.post('settings', { agent: 'agy' });
+  await first.until(state => state.settings.agent === 'agy');
+  await first.post('prompt', { message: 'bell tower' });
+  const state = await first.until(replied(2));
+  assert.equal(readFileSync(join(first.folder, 'workspace', 'AGENTS.md'), 'utf8'), 'Help.');
+  assert.deepEqual(state.messages.map(message => message.role), ['user', 'assistant', 'toolResult', 'assistant']);
+  assert.deepEqual(state.messages[1].content, [{ type: 'toolCall', id: 'step-1', name: 'search', arguments: { query: 'bell tower' } }]);
+  assert.equal(lastText(state), 'new found bell tower');
+  assert.equal(state.model.name, 'Gemini Neon');
+  first.close();
+
+  const second = await open(first.folder);
+  await second.until(replied(2));
+  await second.post('prompt', { message: 'again' });
+  assert.equal(lastText(await second.until(replied(4))), 'resumed:agy-conv-1 found again');
+});
+
+test('Antigravity lists models grouped by effort and rejects images cleanly', async () => {
+  const models = await engines.agy.models();
+  assert.deepEqual(models, [
+    { id: 'Gemini Neon', label: 'Gemini Neon', efforts: ['low', 'high', 'xhigh'] },
+    { id: 'Orchestrator (Neon)', label: 'Orchestrator (Neon)', efforts: [] },
+  ]);
+  const [failed] = agyProtocol().command({ type: 'prompt', message: 'look', images: [{ data: 'abc', mimeType: 'image/png' }] }).emit;
+  assert.equal(failed.type, 'response');
+  assert.equal(failed.success, false);
 });

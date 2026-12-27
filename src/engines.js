@@ -1,8 +1,9 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { agyProtocol } from './agy.js';
 import { claudeProtocol } from './claude.js';
 import { launch } from './launch.js';
 
@@ -38,6 +39,31 @@ export const engines = {
       record: record => ({ write: [], emit: pageReads(record) ? [record] : [] }),
     }),
     models: piModels,
+  },
+  agy: {
+    label: 'Antigravity',
+    prepare({ workspace, instructions, toolsUrl, token }) {
+      mkdirSync(join(workspace, '.agents'), { recursive: true });
+      writeFileSync(join(workspace, 'AGENTS.md'), instructions);
+      writeFileSync(join(workspace, '.agents', 'mcp_config.json'), JSON.stringify({
+        mcpServers: { app: { serverUrl: toolsUrl, headers: { Authorization: `Bearer ${token}` } } },
+      }));
+    },
+    args: ({ sessionId, resume, workspace, model, effort }) => [
+      '--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands',
+      '--settings', JSON.stringify({
+        trustedWorkspaces: [workspace],
+        permissions: {
+          allow: ['mcp(app/*)'],
+          deny: ['read_file(*)', 'write_file(*)', 'command(*)', 'read_url(*)', 'execute_url(*)', 'download_url(*)'],
+        },
+      }),
+      ...(resume && sessionId ? ['--conversation', sessionId] : []),
+      ...(model ? ['--model', model] : []),
+      ...(effort ? ['--effort', effort] : []),
+    ],
+    protocol: agyProtocol,
+    models: agyModels,
   },
 };
 
@@ -99,4 +125,49 @@ function ask(command, args, request, answers) {
       child.kill();
     });
   });
+}
+
+const agyEfforts = ['low', 'medium', 'high', 'xhigh', 'max'];
+const effortSuffix = /\s*\((low|medium|high|xhigh|extra|max)\)\s*$/i;
+const slugEffortSuffix = /-(low|medium|high|xhigh|max)$/i;
+const ansi = /\u001b\[[0-9;]*[a-zA-Z]/g;
+
+/** Antigravity's available models from `agy models`, grouped by base model with their supported efforts. */
+async function agyModels() {
+  const output = await new Promise((resolve, reject) => {
+    const child = launch('agy', ['models'], { cwd: homedir() });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', data => { stdout += data; });
+    child.stderr.on('data', data => { stderr += data; });
+    child.on('error', reject);
+    child.on('exit', code => {
+      const combined = (stdout + stderr).replace(ansi, '').trim();
+      if (code) return reject(new Error(combined || `agy exited with code ${code}`));
+      resolve(stdout.replace(ansi, ''));
+    });
+  });
+  const errorLine = output.split('\n').map(line => line.trim()).find(line => line.startsWith('Error:'));
+  if (errorLine) throw new Error(errorLine.replace(/^Error:\s*/, ''));
+
+  const byId = new Map();
+  for (const raw of output.split('\n')) {
+    const line = raw.replace(/^[\s*•✓-]+/, '').replace(/\s*(?:\(default\)|\[default\])\s*$/i, '').trim();
+    if (!line || /^available models:?$/i.test(line) || /^[-=]+$/.test(line)) continue;
+    const cols = line.split(/\s{2,}/);
+    const hasSlug = cols.length >= 2 && /^[a-z0-9][a-z0-9._-]+$/.test(cols[0]);
+    const rawId = hasSlug ? cols[0] : line;
+    const rawLabel = hasSlug ? cols[1] : line;
+    const match = rawLabel.match(effortSuffix);
+    const effort = match ? (match[1].toLowerCase() === 'extra' ? 'xhigh' : match[1].toLowerCase()) : undefined;
+    const label = match ? rawLabel.slice(0, match.index).trim() : rawLabel;
+    const id = effort ? (hasSlug ? rawId.replace(slugEffortSuffix, '') : label) : rawId;
+    const entry = byId.get(id) ?? { id, label, efforts: [] };
+    if (effort && !entry.efforts.includes(effort)) entry.efforts.push(effort);
+    byId.set(id, entry);
+  }
+  return [...byId.values()].map(entry => ({
+    ...entry,
+    efforts: agyEfforts.filter(level => entry.efforts.includes(level)),
+  }));
 }
