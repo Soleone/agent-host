@@ -57,11 +57,10 @@ writeFileSync(join(bin, 'agy'), `#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
 if (process.argv[2] === 'models') {
-  console.log('Available models:');
-  console.log('  Gemini Neon (High)');
-  console.log('  Gemini Neon (Low)');
-  console.log('  Gemini Neon (Extra)');
-  console.log('  Orchestrator (Neon)');
+  console.log('gemini-4-neon-high\tGemini Neon (High)');
+  console.log('gemini-4-neon-low\tGemini Neon (Low)');
+  console.log('gemini-4-neon-xhigh\tGemini Neon (XHigh)');
+  console.log('gemini-pro-orchestrator-neon\tOrchestrator (Neon)');
   process.exit(0);
 }
 const say = record => console.log(JSON.stringify(record));
@@ -362,8 +361,8 @@ test('Antigravity uses the app tools, writes workspace instructions, and resumes
 test('Antigravity lists models grouped by effort and rejects images cleanly', async () => {
   const models = await engines.agy.models();
   assert.deepEqual(models, [
-    { id: 'Gemini Neon', label: 'Gemini Neon', efforts: ['low', 'high', 'xhigh'] },
-    { id: 'Orchestrator (Neon)', label: 'Orchestrator (Neon)', efforts: [] },
+    { id: 'gemini-4-neon', label: 'Gemini Neon', efforts: ['low', 'high', 'xhigh'] },
+    { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)', efforts: [] },
   ]);
   const [failed] = agyProtocol().command({ type: 'prompt', message: 'look', images: [{ data: 'abc', mimeType: 'image/png' }] }).emit;
   assert.equal(failed.type, 'response');

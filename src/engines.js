@@ -168,7 +168,7 @@ async function agyModels() {
   for (const raw of output.split('\n')) {
     const line = raw.replace(/^[\s*•✓-]+/, '').replace(/\s*(?:\(default\)|\[default\])\s*$/i, '').trim();
     if (!line || /^available models:?$/i.test(line) || /^[-=]+$/.test(line)) continue;
-    const cols = line.split(/\s{2,}/);
+    const cols = line.split(/\t+|\s{2,}/);
     const hasSlug = cols.length >= 2 && /^[a-z0-9][a-z0-9._-]+$/.test(cols[0]);
     const rawId = hasSlug ? cols[0] : line;
     const rawLabel = hasSlug ? cols[1] : line;
