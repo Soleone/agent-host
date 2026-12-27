@@ -63,8 +63,8 @@ export function agentChats({ folder, start: startOptions, settings: initial }) {
   function start() {
     const chat = chatOf(current);
     const { agent } = chat.settings;
-    const { args, effort, options } = startOptions(chat);
-    const protocol = engines[agent].protocol(effort);
+    const { args, effort, protocolOptions, options } = startOptions(chat);
+    const protocol = engines[agent].protocol(protocolOptions ?? effort);
     const child = launch(agent, args, options);
     session = { child, protocol };
     createInterface({ input: child.stdout }).on('line', line => {

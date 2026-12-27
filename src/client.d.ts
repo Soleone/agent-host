@@ -38,6 +38,8 @@ export type AgentState = {
   error?: string;
   /** The model the agent says it runs. */
   model?: { name: string; thinking: string };
+  /** Updated when a background model refresh finishes. */
+  engines?: AgentEngine[];
 };
 
 export type AgentEngine = {
@@ -60,5 +62,5 @@ export function agentClient(base: string): {
   open(id: string): Promise<unknown>;
   fresh(): Promise<unknown>;
   configure(settings: AgentSettings): Promise<unknown>;
-  models(): Promise<AgentEngine[]>;
+  models(refresh?: boolean): Promise<AgentEngine[]>;
 };

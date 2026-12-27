@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { agyProtocol } from './agy.js';
 import { claudeProtocol } from './claude.js';
+import { codexProtocol } from './codex.js';
 import { launch } from './launch.js';
 
 const appServer = JSON.stringify({ mcpServers: { app: {
@@ -64,6 +65,16 @@ export const engines = {
     ],
     protocol: agyProtocol,
     models: agyModels,
+  },
+  codex: {
+    label: 'Codex',
+    args: ({ toolsUrl, token }) => [
+      'app-server', '--stdio',
+      '-c', `mcp_servers.app.url=${JSON.stringify(toolsUrl)}`,
+      '-c', `mcp_servers.app.http_headers.Authorization=${JSON.stringify(`Bearer ${token}`)}`,
+    ],
+    protocol: codexProtocol,
+    models: codexModels,
   },
 };
 
@@ -143,7 +154,10 @@ async function agyModels() {
     child.on('error', reject);
     child.on('exit', code => {
       const combined = (stdout + stderr).replace(ansi, '').trim();
-      if (code) return reject(new Error(combined || `agy exited with code ${code}`));
+      if (code) {
+        const err = combined.split('\n').map(line => line.trim()).find(line => line.startsWith('Error:'));
+        return reject(new Error(err ? err.replace(/^Error:\s*/, '') : combined || `agy exited with code ${code}`));
+      }
       resolve(stdout.replace(ansi, ''));
     });
   });
@@ -170,4 +184,37 @@ async function agyModels() {
     ...entry,
     efforts: agyEfforts.filter(level => entry.efforts.includes(level)),
   }));
+}
+
+/** Codex's visible models and reasoning efforts from `codex app-server --stdio`. */
+async function codexModels() {
+  return new Promise((resolve, reject) => {
+    const child = launch('codex', ['app-server', '--stdio'], { cwd: homedir() });
+    let stderr = '';
+    child.stderr.on('data', data => { stderr = (stderr + data).slice(-1000); });
+    child.on('error', reject);
+    child.on('exit', code => reject(new Error(stderr.trim() || `codex exited with code ${code} before answering`)));
+    child.stdin.on('error', () => {});
+    createInterface({ input: child.stdout }).on('line', line => {
+      if (!line.startsWith('{')) return;
+      const record = JSON.parse(line);
+      if (record.id === 1) {
+        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'initialized' })}\n`);
+        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'model/list', params: {} })}\n`);
+        return;
+      }
+      if (record.id !== 2) return;
+      child.kill();
+      if (record.error) return reject(new Error(record.error.message ?? 'codex model/list failed'));
+      const models = (record.result?.data ?? [])
+        .filter(({ hidden }) => !hidden)
+        .map(({ id, model, displayName, supportedReasoningEfforts = [] }) => ({
+          id: model ?? id,
+          label: displayName ?? model ?? id,
+          efforts: supportedReasoningEfforts.map(({ reasoningEffort }) => reasoningEffort).filter(Boolean),
+        }));
+      resolve(models);
+    });
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'agent-host', version: '0.3.0' } } })}\n`);
+  });
 }

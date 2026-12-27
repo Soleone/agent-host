@@ -100,7 +100,64 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', as
 });
 `);
 chmodSync(join(bin, 'agy'), 0o755);
+
+// Stands in for Codex app-server: answers initialize, model/list, thread/start, thread/resume, and turn/start.
+writeFileSync(join(bin, 'codex'), `#!/usr/bin/env node
+const say = record => console.log(JSON.stringify(record));
+const argOf = prefix => {
+  const index = process.argv.findIndex(arg => arg.startsWith(prefix));
+  return index >= 0 ? JSON.parse(process.argv[index].slice(prefix.length)) : undefined;
+};
+const toolsUrl = argOf('mcp_servers.app.url=');
+const auth = argOf('mcp_servers.app.http_headers.Authorization=');
+async function call(method, params) {
+  const response = await fetch(toolsUrl, { method: 'POST', headers: { Authorization: auth }, body: JSON.stringify({ id: 1, method, params }) });
+  return (await response.json()).result;
+}
+let threadId = 'codex-thread-1';
+let resumed = false;
+require('node:readline').createInterface({ input: process.stdin }).on('line', async line => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') return say({ jsonrpc: '2.0', id: msg.id, result: { userAgent: 'fake-codex' } });
+  if (msg.method === 'model/list') {
+    return say({ jsonrpc: '2.0', id: msg.id, result: { data: [
+      { id: 'gpt-6.3-astra', model: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra', hidden: false,
+        supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] },
+      { id: 'internal', model: 'internal', displayName: 'Hidden', hidden: true, supportedReasoningEfforts: [] },
+    ] } });
+  }
+  if (msg.method === 'thread/start') {
+    resumed = false;
+    return say({ jsonrpc: '2.0', id: msg.id, result: { thread: { id: threadId }, model: msg.params.model ?? 'gpt-6.3-astra', reasoningEffort: 'medium' } });
+  }
+  if (msg.method === 'thread/resume') {
+    resumed = true;
+    threadId = msg.params.threadId;
+    return say({ jsonrpc: '2.0', id: msg.id, result: { thread: { id: threadId }, model: msg.params.model ?? 'gpt-6.3-astra', reasoningEffort: 'medium' } });
+  }
+  if (msg.method === 'turn/start') {
+    const query = msg.params.input.find(each => each.type === 'text')?.text ?? '';
+    say({ jsonrpc: '2.0', method: 'turn/started', params: { threadId, turn: { id: 'turn-1', status: 'inProgress', items: [] } } });
+    const { tools } = await call('tools/list');
+    const args = { query };
+    say({ jsonrpc: '2.0', method: 'item/started', params: { threadId, turnId: 'turn-1', item: { id: 'call-1', type: 'mcpToolCall', server: 'app', tool: tools[0].name, status: 'inProgress', arguments: args } } });
+    const result = await call('tools/call', { name: tools[0].name, arguments: args });
+    say({ jsonrpc: '2.0', method: 'item/completed', params: { threadId, turnId: 'turn-1', item: {
+      id: 'call-1', type: 'mcpToolCall', server: 'app', tool: tools[0].name, status: result.isError ? 'failed' : 'completed', arguments: args,
+      result: result.isError ? null : { content: result.content },
+      error: result.isError ? { message: result.content[0].text } : null,
+    } } });
+    const reply = (resumed ? 'resumed:' + threadId : 'new') + ' ' + result.content[0].text;
+    say({ jsonrpc: '2.0', method: 'item/started', params: { threadId, turnId: 'turn-1', item: { id: 'msg-1', type: 'agentMessage', text: '' } } });
+    say({ jsonrpc: '2.0', method: 'item/agentMessage/delta', params: { threadId, turnId: 'turn-1', itemId: 'msg-1', delta: reply } });
+    say({ jsonrpc: '2.0', method: 'item/completed', params: { threadId, turnId: 'turn-1', item: { id: 'msg-1', type: 'agentMessage', text: reply } } });
+    say({ jsonrpc: '2.0', method: 'turn/completed', params: { threadId, turn: { id: 'turn-1', status: 'completed', items: [] } } });
+  }
+});
+`);
+chmodSync(join(bin, 'codex'), 0o755);
 process.env.PATH = bin + delimiter + process.env.PATH;
+process.env.AGENT_HOST_CACHE = join(bin, 'models-cache.json');
 
 const search = { name: 'search', description: 'Search', inputSchema: { type: 'object' }, run({ query }, { notify }) {
   notify({ searched: query });
@@ -311,4 +368,40 @@ test('Antigravity lists models grouped by effort and rejects images cleanly', as
   const [failed] = agyProtocol().command({ type: 'prompt', message: 'look', images: [{ data: 'abc', mimeType: 'image/png' }] }).emit;
   assert.equal(failed.type, 'response');
   assert.equal(failed.success, false);
+});
+
+test('Codex uses the app tools, streams replies, lists visible models, and resumes threads', async () => {
+  const models = await engines.codex.models();
+  assert.deepEqual(models, [{ id: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', efforts: ['low', 'high'] }]);
+
+  const first = await open();
+  await first.post('settings', { agent: 'codex', model: 'gpt-6.3-astra', effort: 'high' });
+  await first.until(state => state.settings.agent === 'codex');
+  await first.post('prompt', { message: 'crypt' });
+  const state = await first.until(replied(2));
+  assert.deepEqual(state.messages.map(message => message.role), ['user', 'assistant', 'toolResult', 'assistant']);
+  assert.deepEqual(state.messages[1].content, [{ type: 'toolCall', id: 'call-1', name: 'search', arguments: { query: 'crypt' } }]);
+  assert.equal(lastText(state), 'new found crypt');
+  assert.equal(state.model.name, 'gpt-6.3-astra');
+  first.close();
+
+  const second = await open(first.folder);
+  await second.until(replied(2));
+  await second.post('prompt', { message: 'again' });
+  assert.equal(lastText(await second.until(replied(4))), 'resumed:codex-thread-1 found again');
+});
+
+test('models are served from the shared disk cache across restarts', async () => {
+  const cacheFile = join(mkdtempSync(join(tmpdir(), 'agent-host-cache-')), 'models.json');
+  const seeded = Object.keys(engines).map(agent => ({ agent, label: engines[agent].label, models: [{ id: 'cached', label: 'Cached', efforts: [] }] }));
+  writeFileSync(cacheFile, JSON.stringify({ updatedAt: Date.now(), engines: seeded }));
+  const prev = process.env.AGENT_HOST_CACHE;
+  process.env.AGENT_HOST_CACHE = cacheFile;
+  try {
+    const { base } = await open();
+    const list = await (await fetch(`${base}models`)).json();
+    assert.deepEqual(list, seeded);
+  } finally {
+    process.env.AGENT_HOST_CACHE = prev;
+  }
 });

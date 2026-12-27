@@ -1,5 +1,5 @@
 /** What a page knows before the server has answered. */
-export const emptyAgent = { chats: [], current: undefined, settings: { agent: 'claude' }, messages: [], busy: false, dialogs: [], error: undefined, model: undefined };
+export const emptyAgent = { chats: [], current: undefined, settings: { agent: 'claude' }, messages: [], busy: false, dialogs: [], error: undefined, model: undefined, engines: undefined };
 
 /** Pi's questions that need an answer; its notifications and status lines don't. */
 const dialogs = ['select', 'confirm', 'input', 'editor'];
@@ -10,6 +10,8 @@ export function applyRecord(state, record) {
   switch (record.type) {
     case 'chats':
       return { ...state, chats: record.chats, current: record.current, settings: record.settings };
+    case 'models':
+      return { ...state, engines: record.engines };
     case 'reset':
       return { ...state, messages: [], busy: false, dialogs: [], error: undefined, model: undefined };
     case 'agent_start':
@@ -85,6 +87,6 @@ export function agentClient(base) {
     open: id => call('POST', 'open', { id }),
     fresh: () => call('POST', 'new', {}),
     configure: settings => call('POST', 'settings', settings),
-    models: () => call('GET', 'models'),
+    models: (refresh = false) => call('GET', refresh ? 'models?refresh=1' : 'models'),
   };
 }
