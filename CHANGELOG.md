@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.1](https://github.com/Soleone/agent-host/compare/v0.3.0...v0.3.1) (2026-12-27)
+
+### Bug Fixes
+
+* split tab-separated agy models output ([2f4bbba](https://github.com/Soleone/agent-host/commit/2f4bbbabb1f4bfc291dc42bf06d15d1954378884))
+
 ## [0.3.0](https://github.com/Soleone/agent-host/compare/v0.2.0...v0.3.0) (2026-12-27)
 
 ### Features
