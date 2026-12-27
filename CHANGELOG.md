@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/Soleone/agent-host/compare/v0.2.0...v0.3.0) (2026-12-27)
+
+### Features
+
+* add Antigravity (agy) engine support ([bd6a7cf](https://github.com/Soleone/agent-host/commit/bd6a7cf0ae03fdc93a401c59b382e28a5a3ec239))
+* add Codex provider and shared disk model cache ([6167699](https://github.com/Soleone/agent-host/commit/6167699df5be8112317366649989ee2a513732ba))
+
 ## [0.2.0](https://github.com/Soleone/agent-host/compare/v0.1.1...v0.2.0) (2026-12-23)
 
 ### Features

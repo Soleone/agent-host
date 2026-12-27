@@ -1,6 +1,6 @@
 {
   "name": "@soleone/agent-host",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Run Claude Code or Pi inside a local app's Node server, limited to the tools the app gives it.",
   "license": "MIT",
   "author": "Soleone",
