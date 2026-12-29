@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0](https://github.com/Soleone/agent-host/compare/v0.3.1...v0.4.0) (2026-12-29)
+
+### Features
+
+* export shared model discovery and full-access codex protocol ([8d53dd3](https://github.com/Soleone/agent-host/commit/8d53dd30ee0615822c4356f901e60640fee1e987))
+
 ## [0.3.1](https://github.com/Soleone/agent-host/compare/v0.3.0...v0.3.1) (2026-12-27)
 
 ### Bug Fixes
