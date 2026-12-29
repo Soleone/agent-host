@@ -7,8 +7,9 @@ import { after, test } from 'node:test';
 import { agyProtocol } from '../src/agy.js';
 import { claudeProtocol } from '../src/claude.js';
 import { applyRecord, emptyAgent } from '../src/client.js';
+import { codexProtocol } from '../src/codex.js';
 import { engines } from '../src/engines.js';
-import { agentHost } from '../src/host.js';
+import { agentHost, engineList, loadModels } from '../src/host.js';
 import { windowsCommand } from '../src/launch.js';
 
 // Stands in for Claude Code: calls the app's search tool with the prompt and replies with what it returned.
@@ -403,4 +404,93 @@ test('models are served from the shared disk cache across restarts', async () =>
   } finally {
     process.env.AGENT_HOST_CACHE = prev;
   }
+});
+
+test('engineList exposes each engine id and label', () => {
+  assert.deepEqual(engineList, Object.entries(engines).map(([agent, { label }]) => ({ agent, label })));
+});
+
+test('loadModels reads the disk cache, refreshes stale entries in the background, and probes on refresh', async () => {
+  const cacheFile = join(mkdtempSync(join(tmpdir(), 'agent-host-load-')), 'models.json');
+  const seeded = Object.keys(engines).map(agent => ({ agent, label: engines[agent].label, models: [{ id: 'cached', label: 'Cached', efforts: [] }] }));
+  const prev = process.env.AGENT_HOST_CACHE;
+  process.env.AGENT_HOST_CACHE = cacheFile;
+  try {
+    // Fresh cache is returned directly without probing.
+    writeFileSync(cacheFile, JSON.stringify({ updatedAt: Date.now(), engines: seeded }));
+    assert.deepEqual(await loadModels(), seeded);
+
+    // Explicit refresh probes live engines and writes the updated cache to disk.
+    let updated;
+    const fresh = await loadModels({ refresh: true, onUpdate: list => { updated = list; } });
+    assert.equal(fresh.find(e => e.agent === 'codex').models[0].id, 'gpt-6.3-astra');
+    assert.deepEqual(updated, fresh);
+    assert.deepEqual(JSON.parse(readFileSync(cacheFile, 'utf8')).engines, fresh);
+
+    // Stale cache returns cached data immediately and notifies onUpdate once the background refresh completes.
+    const staleCacheFile = join(mkdtempSync(join(tmpdir(), 'agent-host-stale-')), 'models.json');
+    process.env.AGENT_HOST_CACHE = staleCacheFile;
+    writeFileSync(staleCacheFile, JSON.stringify({ updatedAt: 0, engines: seeded }));
+    const refreshed = new Promise(resolve => {
+      void loadModels({ onUpdate: resolve }).then(immediate => {
+        assert.deepEqual(immediate, seeded);
+      });
+    });
+    const bg = await refreshed;
+    assert.equal(bg.find(e => e.agent === 'codex').models[0].id, 'gpt-6.3-astra');
+  } finally {
+    process.env.AGENT_HOST_CACHE = prev;
+  }
+});
+
+test('codexProtocol supports sandbox, developerInstructions, resume fallback, server request rejection, and built-in tools', () => {
+  const codex = codexProtocol({
+    model: 'gpt-6.3-astra',
+    effort: 'high',
+    developerInstructions: 'Follow repo conventions.',
+    workspace: '/repo',
+    sessionId: 'old-thread',
+    sandbox: 'danger-full-access',
+  });
+
+  // Initialize -> tries thread/resume with configured sandbox.
+  assert.equal(codex.command({ type: 'get_state' }).write[0].method, 'initialize');
+  const initReply = codex.record({ jsonrpc: '2.0', id: 1, result: { userAgent: 'codex' } });
+  assert.equal(initReply.write[1].method, 'thread/resume');
+  assert.equal(initReply.write[1].params.sandbox, 'danger-full-access');
+  assert.equal(initReply.write[1].params.threadId, 'old-thread');
+
+  // If thread/resume fails, falls back to thread/start with developerInstructions and sandbox.
+  const fallback = codex.record({ jsonrpc: '2.0', id: 2, error: { code: -32000, message: 'thread not found' } });
+  assert.deepEqual(fallback.emit, []);
+  assert.equal(fallback.write[0].method, 'thread/start');
+  assert.equal(fallback.write[0].params.sandbox, 'danger-full-access');
+  assert.equal(fallback.write[0].params.developerInstructions, 'Follow repo conventions.');
+  assert.equal(fallback.write[0].params.baseInstructions, undefined);
+
+  // Fallback thread/start succeeds and establishes the session.
+  const started = codex.record({ jsonrpc: '2.0', id: 3, result: { thread: { id: 'new-thread' }, model: 'gpt-6.3-astra', reasoningEffort: 'high' } });
+  assert.equal(started.sessionId, 'new-thread');
+  assert.equal(started.emit[0].type, 'response');
+
+  // Server requests from Codex are rejected with -32601 so it never hangs.
+  const rejected = codex.record({ jsonrpc: '2.0', id: 99, method: 'item/commandExecution/requestApproval', params: {} });
+  assert.deepEqual(rejected, {
+    write: [{ jsonrpc: '2.0', id: 99, error: { code: -32601, message: 'not offered here' } }],
+    emit: [],
+  });
+
+  // commandExecution translates to bash toolCall + toolResult with isError from non-zero exitCode.
+  const cmdStart = codex.record({ jsonrpc: '2.0', method: 'item/started', params: { item: { id: 'c1', type: 'commandExecution', command: 'npm test' } } });
+  assert.equal(cmdStart.emit[1].assistantMessageEvent.toolName, 'bash');
+  const cmdEnd = codex.record({ jsonrpc: '2.0', method: 'item/completed', params: { item: { id: 'c1', type: 'commandExecution', command: 'npm test', aggregatedOutput: 'failed', exitCode: 1 } } });
+  assert.deepEqual(cmdEnd.emit[0].message.content, [{ type: 'toolCall', id: 'c1', name: 'bash', arguments: { command: 'npm test' } }]);
+  assert.deepEqual(cmdEnd.emit[2].message, { role: 'toolResult', toolCallId: 'c1', content: [{ type: 'text', text: 'failed' }], isError: true });
+
+  // fileChange translates to edit toolCall + toolResult.
+  const fileStart = codex.record({ jsonrpc: '2.0', method: 'item/started', params: { item: { id: 'f1', type: 'fileChange', changes: [{ path: 'src/a.js' }] } } });
+  assert.equal(fileStart.emit[1].assistantMessageEvent.toolName, 'edit');
+  const fileEnd = codex.record({ jsonrpc: '2.0', method: 'item/completed', params: { item: { id: 'f1', type: 'fileChange', changes: [{ path: 'src/a.js' }], aggregatedOutput: 'updated', exitCode: 0 } } });
+  assert.deepEqual(fileEnd.emit[0].message.content, [{ type: 'toolCall', id: 'f1', name: 'edit', arguments: { path: 'src/a.js' } }]);
+  assert.deepEqual(fileEnd.emit[2].message, { role: 'toolResult', toolCallId: 'f1', content: [{ type: 'text', text: 'updated' }], isError: false });
 });

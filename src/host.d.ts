@@ -1,6 +1,14 @@
 import type { SpawnOptions } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { AgentChat, AgentSettings } from "./client.js";
+import type { AgentChat, AgentEngine, AgentSettings } from "./client.js";
+
+export const engineList: { agent: string; label: string }[];
+
+/** Each agent with its models, served from a shared disk cache and refreshed in the background when stale. */
+export function loadModels(options?: {
+  refresh?: boolean;
+  onUpdate?: (engines: AgentEngine[]) => void;
+}): Promise<AgentEngine[]>;
 
 export type AppToolOptions = {
   /** Aborts when the agent no longer waits for the answer. */
@@ -33,6 +41,8 @@ export function agentChats(options: {
     args: string[];
     /** The effort in `args`, which Claude Code doesn't report back. */
     effort?: string;
+    /** Optional engine-specific options passed to the engine protocol (e.g. Codex). */
+    protocolOptions?: Record<string, unknown>;
     options: Pick<SpawnOptions, "cwd" | "env">;
   };
 }): {

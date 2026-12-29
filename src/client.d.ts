@@ -45,7 +45,7 @@ export type AgentState = {
 export type AgentEngine = {
   agent: string;
   label: string;
-  models: { id: string; label: string; efforts: string[] }[];
+  models: { id: string; label: string; efforts: string[]; contextWindow?: number; scoped?: boolean }[];
   /** Why this agent can't be used, like not being installed. */
   error?: string;
 };

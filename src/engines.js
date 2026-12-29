@@ -105,12 +105,17 @@ async function piModels() {
   const settings = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), '.pi', 'agent'), 'settings.json');
   const patterns = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')).enabledModels ?? [] : [];
   const scoped = new Set(patterns.flatMap(pattern => matching(data.models, pattern)));
-  return (scoped.size ? [...scoped] : data.models).map(({ provider, id, name, reasoning, thinkingLevelMap = {} }) => ({
-    id: `${provider}/${id}`,
-    label: name,
-    // Pi's own rule: null rules a level out, and xhigh and max must be named.
-    efforts: reasoning ? piLevels.filter(level => level === 'xhigh' || level === 'max' ? thinkingLevelMap[level] : thinkingLevelMap[level] !== null) : [],
-  }));
+  return (scoped.size ? [...scoped] : data.models).map(model => {
+    const { provider, id, name, reasoning, thinkingLevelMap = {}, contextWindow } = model;
+    return {
+      id: `${provider}/${id}`,
+      label: name,
+      // Pi's own rule: null rules a level out, and xhigh and max must be named.
+      efforts: reasoning ? piLevels.filter(level => level === 'xhigh' || level === 'max' ? thinkingLevelMap[level] : thinkingLevelMap[level] !== null) : [],
+      ...(typeof contextWindow === 'number' ? { contextWindow } : {}),
+      ...(scoped.has(model) ? { scoped: true } : {}),
+    };
+  });
 }
 
 /** A pattern names provider/id, or else just the id; * matches anything. */

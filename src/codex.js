@@ -12,14 +12,56 @@ function mcpText(item) {
   return content.flatMap(block => (typeof block === 'string' ? block : block?.text ?? [])).join('\n');
 }
 
-export function codexProtocol({ model, effort, instructions, workspace, sessionId } = {}) {
+function toolOf(item) {
+  if (item.type === 'mcpToolCall') {
+    return {
+      name: item.tool,
+      arguments: item.arguments ?? {},
+      text: mcpText(item),
+      isError: Boolean(item.error) || item.status === 'failed',
+    };
+  }
+  if (item.type === 'commandExecution') {
+    return {
+      name: 'bash',
+      arguments: { command: item.command },
+      text: item.aggregatedOutput ?? '',
+      isError: (item.exitCode != null && item.exitCode !== 0) || item.status === 'failed',
+    };
+  }
+  if (item.type === 'fileChange') {
+    return {
+      name: 'edit',
+      arguments: { path: item.changes?.[0]?.path },
+      text: item.aggregatedOutput ?? '',
+      isError: (item.exitCode != null && item.exitCode !== 0) || item.status === 'failed',
+    };
+  }
+  return undefined;
+}
+
+export function codexProtocol({ model, effort, instructions, developerInstructions, workspace, sessionId, sandbox = 'read-only' } = {}) {
   let nextId = 1;
+  let openId;
+  let opening;
   let threadId;
   let turnId;
   let pending;
   let activeTextId;
   let activeToolId;
   let aborted = false;
+
+  function openThread(resume) {
+    const id = nextId++;
+    openId = id;
+    opening = resume ? 'resume' : 'start';
+    const instructionFields = developerInstructions !== undefined
+      ? { developerInstructions }
+      : instructions !== undefined ? { baseInstructions: instructions } : {};
+    return resume
+      ? rpc(id, 'thread/resume', { threadId: sessionId, cwd: workspace, model, approvalPolicy: 'never', sandbox })
+      : rpc(id, 'thread/start', { cwd: workspace, model, ...instructionFields, approvalPolicy: 'never', sandbox });
+  }
 
   function startTurn(prompt) {
     const input = [
@@ -65,18 +107,23 @@ export function codexProtocol({ model, effort, instructions, workspace, sessionI
 
     /** What to write back and what the page hears for one of Codex app-server's JSON-RPC records. */
     record(record) {
+      if (record.method && record.id !== undefined) {
+        return { write: [{ jsonrpc: '2.0', id: record.id, error: { code: -32601, message: 'not offered here' } }], emit: [] };
+      }
       if (record.error) {
+        if (record.id === openId && opening === 'resume') {
+          return { write: [openThread(false)], emit: [] };
+        }
         const message = record.error.message ?? 'Codex failed';
         return { write: [], emit: [{ type: 'response', command: 'prompt', success: false, error: message }, { type: 'agent_settled' }] };
       }
       if (record.id === 1 && record.result) {
-        const open = sessionId
-          ? rpc(nextId++, 'thread/resume', { threadId: sessionId, cwd: workspace, model, approvalPolicy: 'never', sandbox: 'read-only' })
-          : rpc(nextId++, 'thread/start', { cwd: workspace, model, baseInstructions: instructions, approvalPolicy: 'never', sandbox: 'read-only' });
-        return { write: [{ jsonrpc: '2.0', method: 'initialized' }, open], emit: [] };
+        return { write: [{ jsonrpc: '2.0', method: 'initialized' }, openThread(Boolean(sessionId))], emit: [] };
       }
-      if (record.id === 2 && record.result?.thread?.id) {
+      if (record.id === openId && record.result?.thread?.id) {
         threadId = record.result.thread.id;
+        openId = undefined;
+        opening = undefined;
         const write = pending ? [startTurn(pending)] : [];
         pending = undefined;
         return {
@@ -102,13 +149,14 @@ export function codexProtocol({ model, effort, instructions, workspace, sessionI
           activeTextId = item.id;
           return { write: [], emit: [{ type: 'message_start', message: { role: 'assistant', content: [] } }, update({ type: 'text_start', contentIndex: 0 })] };
         }
-        if (item.type === 'mcpToolCall') {
+        const tool = toolOf(item);
+        if (tool) {
           activeToolId = item.id;
           return {
             write: [],
             emit: [
               { type: 'message_start', message: { role: 'assistant', content: [] } },
-              update({ type: 'toolcall_start', contentIndex: 0, id: item.id, toolName: item.tool }),
+              update({ type: 'toolcall_start', contentIndex: 0, id: item.id, toolName: tool.name }),
             ],
           };
         }
@@ -132,16 +180,17 @@ export function codexProtocol({ model, effort, instructions, workspace, sessionI
           heard.push({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: item.text ?? '' }] } });
           return { write: [], emit: heard };
         }
-        if (item.type === 'mcpToolCall') {
+        const tool = toolOf(item);
+        if (tool) {
           const heard = [];
           if (activeToolId !== item.id) heard.push({ type: 'message_start', message: { role: 'assistant', content: [] } });
           activeToolId = undefined;
-          const call = { type: 'toolCall', id: item.id, name: item.tool, arguments: item.arguments ?? {} };
+          const call = { type: 'toolCall', id: item.id, name: tool.name, arguments: tool.arguments };
           const result = {
             role: 'toolResult',
             toolCallId: item.id,
-            content: [{ type: 'text', text: mcpText(item) }],
-            isError: Boolean(item.error) || item.status === 'failed',
+            content: [{ type: 'text', text: tool.text }],
+            isError: tool.isError,
           };
           heard.push(
             { type: 'message_end', message: { role: 'assistant', content: [call] } },
