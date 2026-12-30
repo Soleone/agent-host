@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.1](https://github.com/Soleone/agent-host/compare/v0.4.0...v0.4.1) (2026-12-30)
+
+### Bug Fixes
+
+* **agy:** show why a step failed, name the app's tool and give the agent every tool's arguments ([fe163e4](https://github.com/Soleone/agent-host/commit/fe163e4dffc1aabfc92cfabe0292ad86fe2bb4d3))
+
 ## [0.4.0](https://github.com/Soleone/agent-host/compare/v0.3.1...v0.4.0) (2026-12-29)
 
 ### Features
