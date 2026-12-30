@@ -12,6 +12,13 @@ const appServer = JSON.stringify({ mcpServers: { app: {
   type: 'http', url: '${AGENT_HOST_TOOLS}', headers: { Authorization: 'Bearer ${AGENT_HOST_TOKEN}' },
 } } });
 
+/** Antigravity leaves the arguments of MCP tools out and expects the agent to read them from files, which is denied. */
+const toolGuide = tools => `# Tools
+
+Call these with call_mcp_tool on the server "app". This is all there is to know about their arguments; you can't read files.
+
+${tools.map(({ name, description, inputSchema }) => `## ${name}\n${description}\nArguments: ${JSON.stringify(inputSchema)}`).join('\n\n')}`;
+
 /**
  * The agents a chat can run with. `args` starts one with its built-in tools, the user's own settings, extensions and
  * instruction files off, so it can only use the app's tools. `protocol` speaks Pi's RPC records for it: what to write
@@ -43,9 +50,9 @@ export const engines = {
   },
   agy: {
     label: 'Antigravity',
-    prepare({ workspace, instructions, toolsUrl, token }) {
+    prepare({ workspace, instructions, tools, toolsUrl, token }) {
       mkdirSync(join(workspace, '.agents'), { recursive: true });
-      writeFileSync(join(workspace, 'AGENTS.md'), instructions);
+      writeFileSync(join(workspace, 'AGENTS.md'), `${instructions}\n\n${toolGuide(tools)}`);
       writeFileSync(join(workspace, '.agents', 'mcp_config.json'), JSON.stringify({
         mcpServers: { app: { serverUrl: toolsUrl, headers: { Authorization: `Bearer ${token}` } } },
       }));

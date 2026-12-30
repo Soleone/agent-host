@@ -220,7 +220,8 @@ test('a tool that throws tells the agent why', async () => {
   const { post, until } = await open();
   await post('prompt', { message: 'fail' });
   const { messages } = await until(replied(2));
-  assert.deepEqual(messages[2], { role: 'toolResult', toolCallId: 't1', content: [{ type: 'text', text: 'No such pack' }], isError: true });
+  assert.equal(typeof messages[2].timestamp, 'number');
+  assert.deepEqual({ ...messages[2], timestamp: undefined }, { timestamp: undefined, role: 'toolResult', toolCallId: 't1', content: [{ type: 'text', text: 'No such pack' }], isError: true });
 });
 
 test('a chat survives a restart and resumes the agent\'s session', async () => {
@@ -346,7 +347,9 @@ test('Antigravity uses the app tools, writes workspace instructions, and resumes
   await first.until(state => state.settings.agent === 'agy');
   await first.post('prompt', { message: 'bell tower' });
   const state = await first.until(replied(2));
-  assert.equal(readFileSync(join(first.folder, 'workspace', 'AGENTS.md'), 'utf8'), 'Help.');
+  const guide = readFileSync(join(first.folder, 'workspace', 'AGENTS.md'), 'utf8');
+  assert.match(guide, /^Help\./);
+  assert.match(guide, /## search\nSearch\nArguments: \{"type":"object"\}/);
   assert.deepEqual(state.messages.map(message => message.role), ['user', 'assistant', 'toolResult', 'assistant']);
   assert.deepEqual(state.messages[1].content, [{ type: 'toolCall', id: 'step-1', name: 'search', arguments: { query: 'bell tower' } }]);
   assert.equal(lastText(state), 'new found bell tower');
@@ -357,6 +360,16 @@ test('Antigravity uses the app tools, writes workspace instructions, and resumes
   await second.until(replied(2));
   await second.post('prompt', { message: 'again' });
   assert.equal(lastText(await second.until(replied(4))), 'resumed:agy-conv-1 found again');
+});
+
+test('Antigravity steps name the app tool they call and keep why they failed', () => {
+  const step = (state, tool_info) => ({ event: 'step_update', step_update: { step_index: 3, state, step_type: 'tool', tool_name: tool_info.name, tool_info } });
+  const parameters = { ServerName: 'app', ToolName: 'search', Arguments: { query: 'bell' } };
+  const protocol = agyProtocol();
+  protocol.record(step('ACTIVE', { name: 'call_mcp_tool', parameters }));
+  const [call, , result] = protocol.record(step('ERROR', { name: 'call_mcp_tool', parameters, error: { message: 'No bell' } })).emit;
+  assert.deepEqual(call.message.content, [{ type: 'toolCall', id: 'step-3', name: 'search', arguments: { query: 'bell' } }]);
+  assert.deepEqual(result.message, { role: 'toolResult', toolCallId: 'step-3', content: [{ type: 'text', text: 'No bell' }], isError: true });
 });
 
 test('Antigravity lists models grouped by effort and rejects images cleanly', async () => {

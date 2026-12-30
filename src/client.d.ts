@@ -4,15 +4,16 @@ export type AgentPart =
   | { type: "image"; data: string; mimeType: string }
   | { type: "thinking" };
 
-/** Pi's messages, reduced to the fields a page reads. */
-export type AgentEntry =
+/** Pi's messages, reduced to the fields a page reads. `timestamp` is in milliseconds; older chats have none. */
+export type AgentEntry = { timestamp?: number } & (
   | { role: "user"; content: string | AgentPart[] }
   | {
       role: "assistant"; content: AgentPart[]; stopReason?: string; errorMessage?: string;
       /** Only Pi reports these. */
       provider?: string; model?: string; usage?: { totalTokens: number };
     }
-  | { role: "toolResult"; toolCallId: string; content: AgentPart[]; isError: boolean };
+  | { role: "toolResult"; toolCallId: string; content: AgentPart[]; isError: boolean }
+);
 
 /** Leaving out `model` or `effort` uses the agent's own default. */
 export type AgentSettings = { agent: string; model?: string; effort?: string };

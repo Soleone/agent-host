@@ -95,7 +95,7 @@ export function agentHost({ folder, instructions, tools }) {
     folder,
     start({ id, sessionId, prompted, settings: { agent, model, effort } }) {
       token = randomUUID();
-      engines[agent].prepare?.({ workspace, instructions, toolsUrl, token });
+      engines[agent].prepare?.({ workspace, instructions, tools, toolsUrl, token });
       return {
         args: engines[agent].args({ id, sessionId, resume: prompted, sessions: join(folder, 'sessions'), workspace, instructions, toolsUrl, token, model, effort }),
         effort,

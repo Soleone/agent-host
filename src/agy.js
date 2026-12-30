@@ -5,6 +5,12 @@ const update = event => ({ type: 'message_update', assistantMessageEvent: event 
 /** Antigravity names MCP tools mcp_<server>_<tool>. */
 const toolName = name => name.replace(/^mcp__?app__?/, '');
 
+/** Newer versions call every MCP tool through call_mcp_tool; the page wants the app's tool inside it. */
+function callOf({ name, parameters = {} }) {
+  if (name === 'call_mcp_tool' && parameters.ToolName) return { name: parameters.ToolName, arguments: parameters.Arguments ?? {} };
+  return { name: toolName(name), arguments: parameters };
+}
+
 export function agyProtocol(effort) {
   /** The step_index of the assistant text or tool step currently streaming. */
   let textStep;
@@ -39,7 +45,7 @@ export function agyProtocol(effort) {
 
     if (step.step_type === 'tool') {
       const info = step.tool_info ?? {};
-      const name = toolName(info.name ?? step.tool_name ?? 'tool');
+      const { name, arguments: args } = callOf({ ...info, name: info.name ?? step.tool_name ?? 'tool' });
       const id = `step-${step.step_index}`;
       const heard = [];
       if (step.state === 'ACTIVE') {
@@ -50,12 +56,12 @@ export function agyProtocol(effort) {
         }
         return heard;
       }
-      if (step.state === 'DONE') {
+      if (step.state === 'DONE' || step.state === 'ERROR') {
         if (toolStep !== step.step_index) {
           heard.push(...flushText(), { type: 'message_start', message: { role: 'assistant', content: [] } });
         }
         toolStep = undefined;
-        const call = { type: 'toolCall', id, name, arguments: info.parameters ?? {} };
+        const call = { type: 'toolCall', id, name, arguments: args };
         const isError = Boolean(info.error);
         const output = isError
           ? info.error.message ?? JSON.stringify(info.error)

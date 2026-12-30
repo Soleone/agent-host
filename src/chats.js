@@ -44,6 +44,8 @@ export function agentChats({ folder, start: startOptions, settings: initial }) {
   }
 
   function emit(record) {
+    // Pi stamps its messages itself.
+    if (record.message) record = { ...record, message: { timestamp: Date.now(), ...record.message } };
     if (record.type === 'message_end') log = log.filter(each => each.type !== 'message_update');
     log.push(record);
     // Deltas only matter while a reply streams; its message_end holds the whole of it.
