@@ -77,6 +77,20 @@ export function claudeProtocol(effort) {
       }
       case 'result': {
         const settled = { type: 'agent_settled' };
+        // The result aggregates the whole prompt, including tool round trips. A streamed
+        // content block may repeat the same usage, so never sum those blocks.
+        const usage = record.usage;
+        if (usage) {
+          const counts = [usage.input_tokens, usage.output_tokens,
+            usage.cache_creation_input_tokens ?? 0, usage.cache_read_input_tokens ?? 0];
+          if (counts.every(n => Number.isSafeInteger(n) && n >= 0)) {
+            const [inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens] = counts;
+            settled.usage = { inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens,
+              totalTokens: counts.reduce((sum, count) => sum + count, 0) };
+          }
+        }
+        if (Number.isFinite(record.total_cost_usd) && record.total_cost_usd >= 0)
+          settled.estimatedCostUsd = record.total_cost_usd;
         // A reply that was stopped has no message_stop.
         waiting = undefined;
         if (!record.is_error || aborted || question) return [settled];
