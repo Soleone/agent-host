@@ -1,6 +1,13 @@
 // The app's tools over HTTP, as the MCP requests both engines need: Claude Code connects as an MCP client, and
 // pi-extension.js sends the same two requests for Pi.
 
+const blocks = Symbol('tool content');
+
+/** Explicit wrapper so ordinary data, even a { content: ... } object, still returns JSON text. */
+export function toolContent(content) {
+  return { [blocks]: content };
+}
+
 /** Answers one MCP request with the app's tools. `req` must already be authorized. */
 export async function serveTools(tools, notify, req, res) {
   // The tools have nothing to push, so there is no stream to open.
@@ -31,7 +38,7 @@ async function respond(tools, method, params, options) {
     if (!tool) return { error: { code: -32602, message: `Unknown tool ${params.name}` } };
     try {
       const output = await tool.run(params.arguments ?? {}, options);
-      return { result: { content: [{ type: 'text', text: typeof output === 'string' ? output : JSON.stringify(output) }] } };
+      return { result: { content: output?.[blocks] ?? [{ type: 'text', text: typeof output === 'string' ? output : JSON.stringify(output) }] } };
     } catch (error) {
       // The agent reads why and can try again.
       return { result: { content: [{ type: 'text', text: error.message }], isError: true } };

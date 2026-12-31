@@ -29,6 +29,10 @@ agent.stop();
 
 The server must listen on `127.0.0.1`. The agent calls the tools at `/api/agent/tools` with a token made for each start of the agent; everything else under the path is for the page and relies on the app's own checks.
 
+For a screenshot, import `toolContent` from `@soleone/agent-host` and return
+`toolContent([{ type: 'text', text: 'Current view' }, { type: 'image', mimeType: 'image/png', data: png.toString('base64') }])`.
+This sends native MCP content to the agent. Image support depends on the client and model. Ordinary objects still become JSON text.
+
 ## Page
 
 ```js

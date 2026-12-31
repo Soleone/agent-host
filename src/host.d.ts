@@ -17,12 +17,18 @@ export type AppToolOptions = {
   notify: (event: unknown) => void;
 };
 
+/** Return native MCP blocks from a tool. Image data is base64 without a URL prefix. */
+export function toolContent(content: (
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: string }
+)[]): unknown;
+
 export type AppTool = {
   name: string;
   description: string;
   /** JSON Schema of the arguments. */
   inputSchema: object;
-  /** What the agent reads: text, or data sent as JSON. An error's message reaches the agent as a failed call. */
+  /** What the agent reads: text, or data sent as JSON, or toolContent blocks. An error's message reaches the agent as a failed call. */
   run: (args: any, options: AppToolOptions) => unknown;
 };
 

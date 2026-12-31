@@ -7,6 +7,7 @@ import { engines } from './engines.js';
 import { serveTools } from './tools.js';
 
 export { agentChats };
+export { toolContent } from './tools.js';
 
 export const engineList = Object.entries(engines).map(([agent, { label }]) => ({ agent, label }));
 
