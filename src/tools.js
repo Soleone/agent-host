@@ -31,7 +31,7 @@ async function respond(tools, method, params, options) {
   }
   if (method === 'ping') return { result: {} };
   if (method === 'tools/list') {
-    return { result: { tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) } };
+    return { result: { tools: tools.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations })) } };
   }
   if (method === 'tools/call') {
     const tool = tools.find(({ name }) => name === params.name);

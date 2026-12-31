@@ -33,6 +33,8 @@ For a screenshot, import `toolContent` from `@soleone/agent-host` and return
 `toolContent([{ type: 'text', text: 'Current view' }, { type: 'image', mimeType: 'image/png', data: png.toString('base64') }])`.
 This sends native MCP content to the agent. Image support depends on the client and model. Ordinary objects still become JSON text.
 
+Tools that only observe local state can declare `annotations: { readOnlyHint: true, openWorldHint: false }` for MCP clients. Leave these hints off actions that change the target.
+
 ## Page
 
 ```js

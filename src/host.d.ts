@@ -28,6 +28,8 @@ export type AppTool = {
   description: string;
   /** JSON Schema of the arguments. */
   inputSchema: object;
+  /** MCP hints for clients that distinguish read-only tools. */
+  annotations?: { readOnlyHint?: boolean; openWorldHint?: boolean };
   /** What the agent reads: text, or data sent as JSON, or toolContent blocks. An error's message reaches the agent as a failed call. */
   run: (args: any, options: AppToolOptions) => unknown;
 };
