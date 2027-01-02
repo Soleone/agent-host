@@ -1,8 +1,31 @@
-import type { SpawnOptions } from "node:child_process";
+import type { ChildProcess, SpawnOptions } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AgentChat, AgentEngine, AgentSettings } from "./client.js";
 
 export const engineList: { agent: string; label: string }[];
+
+export type ProbedModel = {
+  id: string;
+  resolvedId?: string;
+  label: string;
+  provider?: string;
+  efforts: string[];
+  vision: boolean;
+  contextWindow?: number;
+  scoped?: boolean;
+};
+
+/** Probes one engine's CLI directly and returns full model metadata, without chat filtering or caching. */
+export function probeEngineModels(agent: string, options?: { executable?: string }): Promise<ProbedModel[]>;
+
+/** Parses `agy models` output into grouped base models with their supported efforts. */
+export function parseAgyModels(output: string): { id: string; label: string; efforts: string[] }[];
+
+/** Starts a CLI by name, unwrapping npm/pnpm .cmd shims on Windows. */
+export function launch(command: string, args: string[], options?: SpawnOptions): ChildProcess;
+
+/** Resolves a Windows command or .cmd shim on `path` into `[executable, ...args]`. */
+export function windowsCommand(command: string, path?: string): string[];
 
 /** Each agent with its models, served from a shared disk cache and refreshed in the background when stale. */
 export function loadModels(options?: {

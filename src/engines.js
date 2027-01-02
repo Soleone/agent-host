@@ -95,30 +95,50 @@ function pageReads({ type, message }) {
 
 /** Claude Code's current models, as it tells a host that starts it. Full ids like claude-opus-4-8 are older ones. */
 async function claudeModels() {
-  const { response } = await ask('claude', ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'],
+  return (await probeClaude())
+    .filter(({ id }) => !id.startsWith('claude-'))
+    .map(({ id, label, efforts }) => ({ id, label, efforts }));
+}
+
+async function probeClaude(executable = 'claude') {
+  const { response } = await ask(executable, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'],
     { type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } }, record => record.type === 'control_response');
   if (response.subtype !== 'success') throw new Error(response.error);
   return response.response.models
-    .filter(({ value }) => value !== 'default' && !value.startsWith('claude-'))
-    .map(({ value, displayName, supportedEffortLevels }) => ({ id: value, label: displayName, efforts: supportedEffortLevels ?? [] }));
+    .filter(({ value }) => value !== 'default')
+    .map(({ value, resolvedModel = value, displayName, supportedEffortLevels }) => ({
+      id: value, resolvedId: resolvedModel, label: displayName, efforts: supportedEffortLevels ?? [], vision: true,
+    }));
 }
 
 const piLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 /** The models scoped in Pi (`enabledModels` in its settings), or all it can use when none are. */
 async function piModels() {
-  const { data } = await ask('pi', ['--mode', 'rpc', '--no-session', '--offline', '--no-extensions'], { type: 'get_available_models' },
+  const all = await probePi();
+  const scoped = all.filter(model => model.scoped);
+  return (scoped.length ? scoped : all).map(({ id, label, efforts, contextWindow, scoped: isScoped }) => ({
+    id, label, efforts,
+    ...(typeof contextWindow === 'number' ? { contextWindow } : {}),
+    ...(isScoped ? { scoped: true } : {}),
+  }));
+}
+
+async function probePi(executable = 'pi') {
+  const { data } = await ask(executable, ['--mode', 'rpc', '--no-session', '--offline', '--no-extensions'], { type: 'get_available_models' },
     record => record.type === 'response' && record.command === 'get_available_models');
   const settings = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), '.pi', 'agent'), 'settings.json');
   const patterns = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')).enabledModels ?? [] : [];
   const scoped = new Set(patterns.flatMap(pattern => matching(data.models, pattern)));
-  return (scoped.size ? [...scoped] : data.models).map(model => {
-    const { provider, id, name, reasoning, thinkingLevelMap = {}, contextWindow } = model;
+  return data.models.map(model => {
+    const { provider, id, name, reasoning, thinkingLevelMap = {}, contextWindow, input = [] } = model;
     return {
       id: `${provider}/${id}`,
       label: name,
+      provider,
       // Pi's own rule: null rules a level out, and xhigh and max must be named.
       efforts: reasoning ? piLevels.filter(level => level === 'xhigh' || level === 'max' ? thinkingLevelMap[level] : thinkingLevelMap[level] !== null) : [],
+      vision: input.includes('image'),
       ...(typeof contextWindow === 'number' ? { contextWindow } : {}),
       ...(scoped.has(model) ? { scoped: true } : {}),
     };
@@ -135,8 +155,8 @@ function matching(models, pattern) {
 /** Starts an agent, sends it one request, and resolves with the record that answers it. */
 function ask(command, args, request, answers) {
   return new Promise((resolve, reject) => {
-    const child = launch(command, args, { cwd: homedir() });
-    child.on('error', reject);
+    const child = launch(command, args, { cwd: homedir(), timeout: 20_000 });
+    child.on('error', error => reject(error.code === 'ENOENT' ? new Error(`${command} isn't installed`) : error));
     child.on('exit', code => reject(new Error(`${command} exited with code ${code} before answering`)));
     child.stdin.on('error', () => {});
     child.stdin.end(`${JSON.stringify(request)}\n`);
@@ -155,31 +175,16 @@ const effortSuffix = /\s*\((low|medium|high|xhigh|extra|max)\)\s*$/i;
 const slugEffortSuffix = /-(low|medium|high|xhigh|max)$/i;
 const ansi = /\u001b\[[0-9;]*[a-zA-Z]/g;
 
-/** Antigravity's available models from `agy models`, grouped by base model with their supported efforts. */
-async function agyModels() {
-  const output = await new Promise((resolve, reject) => {
-    const child = launch('agy', ['models'], { cwd: homedir() });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', data => { stdout += data; });
-    child.stderr.on('data', data => { stderr += data; });
-    child.on('error', reject);
-    child.on('exit', code => {
-      const combined = (stdout + stderr).replace(ansi, '').trim();
-      if (code) {
-        const err = combined.split('\n').map(line => line.trim()).find(line => line.startsWith('Error:'));
-        return reject(new Error(err ? err.replace(/^Error:\s*/, '') : combined || `agy exited with code ${code}`));
-      }
-      resolve(stdout.replace(ansi, ''));
-    });
-  });
-  const errorLine = output.split('\n').map(line => line.trim()).find(line => line.startsWith('Error:'));
+/** Parses `agy models` output into grouped base models with their supported efforts. */
+export function parseAgyModels(output) {
+  const clean = output.replace(ansi, '');
+  const lines = clean.split('\n').map(line => line.split('\r').at(-1) ?? '');
+  const errorLine = lines.map(line => line.trim()).find(line => line.startsWith('Error:'));
   if (errorLine) throw new Error(errorLine.replace(/^Error:\s*/, ''));
-
   const byId = new Map();
-  for (const raw of output.split('\n')) {
+  for (const raw of lines) {
     const line = raw.replace(/^[\s*•✓-]+/, '').replace(/\s*(?:\(default\)|\[default\])\s*$/i, '').trim();
-    if (!line || /^available models:?$/i.test(line) || /^[-=]+$/.test(line)) continue;
+    if (!line || /^(?:available models:?|fetching available models\.{0,3})$/i.test(line) || /^[-=]+$/.test(line)) continue;
     const cols = line.split(/\t+|\s{2,}/);
     const hasSlug = cols.length >= 2 && /^[a-z0-9][a-z0-9._-]+$/.test(cols[0]);
     const rawId = hasSlug ? cols[0] : line;
@@ -198,14 +203,45 @@ async function agyModels() {
   }));
 }
 
+/** Antigravity's available models from `agy models`, grouped by base model with their supported efforts. */
+async function agyModels() {
+  return (await probeAgy()).map(({ id, label, efforts }) => ({ id, label, efforts }));
+}
+
+async function probeAgy(executable = 'agy') {
+  const output = await new Promise((resolve, reject) => {
+    const child = launch(executable, ['models'], { cwd: homedir(), timeout: 20_000 });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', data => { stdout += data; });
+    child.stderr.on('data', data => { stderr += data; });
+    child.on('error', error => reject(error.code === 'ENOENT' ? new Error(`${executable} isn't installed`) : error));
+    child.on('exit', code => {
+      const combined = (stdout + stderr).replace(ansi, '').trim();
+      if (code) {
+        const err = combined.split('\n').map(line => line.trim()).find(line => line.startsWith('Error:'));
+        return reject(new Error(err ? err.replace(/^Error:\s*/, '') : combined || `${executable} exited with code ${code}`));
+      }
+      resolve(stdout);
+    });
+  });
+  const models = parseAgyModels(output);
+  if (!models.length) throw new Error("Antigravity isn't signed in: run agy login");
+  return models.map(model => ({ ...model, vision: true }));
+}
+
 /** Codex's visible models and reasoning efforts from `codex app-server --stdio`. */
 async function codexModels() {
+  return (await probeCodex()).map(({ id, label, efforts }) => ({ id, label, efforts }));
+}
+
+async function probeCodex(executable = 'codex') {
   return new Promise((resolve, reject) => {
-    const child = launch('codex', ['app-server', '--stdio'], { cwd: homedir() });
+    const child = launch(executable, ['app-server', '--stdio'], { cwd: homedir(), timeout: 20_000 });
     let stderr = '';
     child.stderr.on('data', data => { stderr = (stderr + data).slice(-1000); });
-    child.on('error', reject);
-    child.on('exit', code => reject(new Error(stderr.trim() || `codex exited with code ${code} before answering`)));
+    child.on('error', error => reject(error.code === 'ENOENT' ? new Error(`${executable} isn't installed`) : error));
+    child.on('exit', code => reject(new Error(stderr.trim() || `${executable} exited with code ${code} before answering`)));
     child.stdin.on('error', () => {});
     createInterface({ input: child.stdout }).on('line', line => {
       if (!line.startsWith('{')) return;
@@ -220,13 +256,22 @@ async function codexModels() {
       if (record.error) return reject(new Error(record.error.message ?? 'codex model/list failed'));
       const models = (record.result?.data ?? [])
         .filter(({ hidden }) => !hidden)
-        .map(({ id, model, displayName, supportedReasoningEfforts = [] }) => ({
+        .map(({ id, model, displayName, inputModalities = ['image'], supportedReasoningEfforts = [] }) => ({
           id: model ?? id,
           label: displayName ?? model ?? id,
           efforts: supportedReasoningEfforts.map(({ reasoningEffort }) => reasoningEffort).filter(Boolean),
+          vision: inputModalities.includes('image'),
         }));
       resolve(models);
     });
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'agent-host', version: '0.3.0' } } })}\n`);
   });
+}
+
+const probers = { claude: probeClaude, codex: probeCodex, agy: probeAgy, pi: probePi };
+
+/** Probes one engine's CLI directly and returns full model metadata, without chat filtering or caching. */
+export async function probeModels(agent, { executable } = {}) {
+  if (!Object.hasOwn(probers, agent ?? '')) throw new Error(`Unknown agent: ${agent}`);
+  return probers[agent](executable);
 }

@@ -9,7 +9,7 @@ import { claudeProtocol } from '../src/claude.js';
 import { applyRecord, emptyAgent } from '../src/client.js';
 import { codexProtocol } from '../src/codex.js';
 import { engines } from '../src/engines.js';
-import { agentHost, engineList, loadModels } from '../src/host.js';
+import { agentHost, engineList, loadModels, parseAgyModels, probeEngineModels } from '../src/host.js';
 import { windowsCommand } from '../src/launch.js';
 
 // Stands in for Claude Code: calls the app's search tool with the prompt and replies with what it returned.
@@ -291,8 +291,11 @@ test('a Windows .cmd runs its script with Node directly', () => {
   writeFileSync(join(folder, 'pi.cmd'), '@node  "%~dp0\\cli.js" %*');
   writeFileSync(join(folder, 'other.cmd'), '"%_prog%"  "%dp0%\\other.js" %*');
   assert.deepEqual(windowsCommand('pi', folder), [process.execPath, join(folder, 'cli.js')]);
+  assert.deepEqual(windowsCommand('pi', `"${folder}"`), [process.execPath, join(folder, 'cli.js')]);
   assert.deepEqual(windowsCommand('other', folder), [process.execPath, join(folder, 'other.js')]);
   assert.deepEqual(windowsCommand('missing', folder), ['missing']);
+  assert.deepEqual(windowsCommand('pi', null), ['pi']);
+  assert.deepEqual(windowsCommand('/usr/bin/pi', folder), ['/usr/bin/pi']);
 });
 
 test("the page doesn't hear Pi's system prompt", () => {
@@ -506,4 +509,19 @@ test('codexProtocol supports sandbox, developerInstructions, resume fallback, se
   const fileEnd = codex.record({ jsonrpc: '2.0', method: 'item/completed', params: { item: { id: 'f1', type: 'fileChange', changes: [{ path: 'src/a.js' }], aggregatedOutput: 'updated', exitCode: 0 } } });
   assert.deepEqual(fileEnd.emit[0].message.content, [{ type: 'toolCall', id: 'f1', name: 'edit', arguments: { path: 'src/a.js' } }]);
   assert.deepEqual(fileEnd.emit[2].message, { role: 'toolResult', toolCallId: 'f1', content: [{ type: 'text', text: 'updated' }], isError: false });
+});
+
+test('probeEngineModels returns full model metadata and supports executable overrides', async () => {
+  assert.deepEqual(
+    parseAgyModels('\r⠋ Fetching available models...\rgemini-4-neon-high  Gemini Neon (High)\ngemini-4-neon-low  Gemini Neon (Low)\n'),
+    [{ id: 'gemini-4-neon', label: 'Gemini Neon', efforts: ['low', 'high'] }],
+  );
+  const folder = mkdtempSync(join(tmpdir(), 'agent-host-probe-'));
+  const customAgy = join(folder, 'custom-agy');
+  writeFileSync(customAgy, `#!${process.execPath}\nconsole.log('gemini-4-neon-medium  Gemini Neon (Medium)');\n`, { mode: 0o700 });
+  assert.deepEqual(await probeEngineModels('agy', { executable: customAgy }), [
+    { id: 'gemini-4-neon', label: 'Gemini Neon', efforts: ['medium'], vision: true },
+  ]);
+  await assert.rejects(probeEngineModels('agy', { executable: join(folder, 'missing') }), /isn't installed/);
+  await assert.rejects(probeEngineModels('unknown'), /Unknown agent/);
 });

@@ -7,6 +7,8 @@ import { engines } from './engines.js';
 import { serveTools } from './tools.js';
 
 export { agentChats };
+export { parseAgyModels, probeModels as probeEngineModels } from './engines.js';
+export { launch, windowsCommand } from './launch.js';
 export { toolContent } from './tools.js';
 
 export const engineList = Object.entries(engines).map(([agent, { label }]) => ({ agent, label }));
