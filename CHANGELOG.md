@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.0](https://github.com/Soleone/agent-host/compare/v0.4.1...v0.5.0) (2027-01-02)
+
+### Features
+
+* export raw engine model probing, agy parser, and CLI launcher ([ccd52f1](https://github.com/Soleone/agent-host/commit/ccd52f130ee0b29fbf79da21b25fd130016b55a8))
+* expose Claude prompt usage and estimated cost on settlement ([de9d51c](https://github.com/Soleone/agent-host/commit/de9d51c45b840d7ed2dfbe25c17b891e1faf6d38))
+* forward optional MCP tool annotations during discovery ([6243dc4](https://github.com/Soleone/agent-host/commit/6243dc4688b1c52d0bb726b991e651ae172f8620))
+* support explicit image and text tool results ([633e72a](https://github.com/Soleone/agent-host/commit/633e72a8e9d4d1321533d2aa69f5a68b12cf1c23))
+
 ## [0.4.1](https://github.com/Soleone/agent-host/compare/v0.4.0...v0.4.1) (2026-12-30)
 
 ### Bug Fixes
